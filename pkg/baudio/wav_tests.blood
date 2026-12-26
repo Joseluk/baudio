@@ -1,0 +1,203 @@
+namespace baudio
+
+// Independent fixture: mono at 8 kHz, with three unsigned samples and a pad.
+priv fn impulse_wav() -> Vec<u8> {
+    [
+        82, 73, 70, 70, 40, 0, 0, 0, 87, 65, 86, 69,
+        102, 109, 116, 32, 16, 0, 0, 0,
+        1, 0, 1, 0, 64, 31, 0, 0, 64, 31, 0, 0, 1, 0, 8, 0,
+        100, 97, 116, 97, 3, 0, 0, 0, 255, 127, 127, 0
+    ]
+}
+
+test "a mono impulse has canonical RIFF sizes, sample bytes and padding" {
+    let bytes = impulse_wav()
+    let format = Format { channels: 1, sample_rate: 8000 }
+    let clip = Clip.new(format, [1.0, 0.0, 0.0])?
+    let encoded = encode_wav(clip, .U8)?
+    assert std.bytes.eq(bytes, encoded)
+    let decoded = decode_wav(bytes)?
+    assert decoded.format() == format && decoded.frames() == 3
+    assert decoded.samples()[0] == 1.0 && decoded.samples()[1] < 0.0
+}
+
+test "skip unknown chunks and odd pads before format and after data" {
+    let bytes = impulse_wav()
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(bytes.view_of()[..12])
+    out.push_str("JUNK")
+    out.push_u32_le(3)
+    out.push_str("abc")
+    out.push_byte(0)
+    out.push_bytes(bytes.view_of()[12..])
+    out.push_str("tail")
+    out.push_u32_le(0)
+    out.put_u32_le(4, 60)
+    let wav = Wav.parse(out.view_of())?
+    assert wav.frames() == 3 && wav.encoding() == .U8
+    assert wav.format().channels == 1 && wav.format().sample_rate == 8000
+}
+
+@budget(max_heap_allocs: 0)
+priv fn partitioned(bytes: [u8], mut dst: [f32]) fails { WavError } {
+    let wav = Wav.parse(bytes)?
+    assert wav.read_into(0, mut dst[..0])? == 0
+    assert wav.read_into(0, mut dst[..2])? == 1
+    assert wav.read_into(1, mut dst[2..6])? == 2
+    assert wav.read_into(3, mut dst[6..])? == 1
+    assert wav.read_into(4, mut dst)? == 0
+    assert (try wav.read_into(std.u64.MAX, mut dst)) is .Err(.InvalidFrame)
+    assert (try wav.read_into(0, mut dst[..1])) is .Err(.PartialFrame)
+}
+
+test "partitioned stereo reads match whole clips in every encoding and preserve tails" {
+    let clip = Clip.new(.{}, [1.0, -1.0, 0.0, 0.0, -0.5, 0.25, 0.125, -0.75])?
+    for encoding in [Encoding.U8, Encoding.S16, Encoding.S24, Encoding.S32, Encoding.F32] {
+        let bytes = encode_wav(clip, encoding)?
+        let whole = decode_wav(bytes)?
+        assert whole.format() == clip.format() && whole.frames() == 4
+        let out = Vec.filled(10, 5.0f32)
+        let dst = out.view_of_mut()
+        partitioned(bytes, mut dst)?
+        let tolerance = match encoding {
+            .U8 => 0.008f32,
+            .S16 => 0.000062f32,
+            .S24 => 0.00000024f32,
+            .S32 | .F32 => 0.0f32
+        }
+        for i in 0..8 {
+            assert dst[i] == whole.samples()[i]
+            assert (dst[i] - clip.samples()[i]).abs() <= tolerance
+        }
+        assert dst[8] == 5.0 && dst[9] == 5.0
+    }
+}
+
+test "extensible PCM and float retain interleaving and require the complete subtype" {
+    let clip = Clip.new(.{ channels: 4 }, [0.0, 1.0, -0.5, 0.25])?
+    for encoding in [Encoding.S24, Encoding.F32] {
+        let bytes = encode_wav(clip, encoding)?
+        assert std.bytes.load_u16_le(bytes, 20) == 0xfffe
+        bytes.put_u32_le(40, 15)
+        let decoded = decode_wav(bytes)?
+        assert decoded.format() == clip.format() && decoded.frames() == 1
+        assert decoded.samples()[1] > 0.999 && decoded.samples()[2] < -0.499
+        bytes.put_u32_le(40, 3)
+        assert (try Wav.parse(bytes)) is .Err(.InvalidFormat)
+        bytes.put_u32_le(40, 0)
+        bytes.put_u16_le(36, 21)
+        assert (try Wav.parse(bytes)) is .Err(.InvalidFormat)
+        bytes.put_u16_le(36, 22)
+        bytes.put_u16_le(38, 20)
+        assert (try Wav.parse(bytes)) is .Err(.UnsupportedEncoding)
+        bytes.put_u16_le(38, (encoding.bytes_per_sample() * 8).to_u16())
+        bytes[59] = 0
+        assert (try Wav.parse(bytes)) is .Err(.UnsupportedEncoding)
+    }
+}
+
+test "reject every truncated prefix, including a missing pad and partial chunk headers" {
+    let bytes = impulse_wav()
+    for n in 0..bytes.len() {
+        assert (try decode_wav(bytes.view_of()[..n])) is .Err(.Truncated)
+    }
+    for n in 12..bytes.len() {
+        bytes.put_u32_le(4, (n - 8).to_u32())
+        assert (try Wav.parse(bytes.view_of()[..n])) is .Err(_)
+    }
+    bytes.put_u32_le(4, 39)
+    assert (try Wav.parse(bytes.view_of()[..47])) is .Err(.Truncated)
+    assert (try Wav.parse(bytes)) is .Err(.InvalidContainer)
+}
+
+test "reject oversized lengths before allocating, including chunks after data" {
+    for at in [4u64, 16, 40] {
+        let bytes = impulse_wav()
+        bytes.put_u32_le(at, std.u32.MAX)
+        assert (try decode_wav(bytes)) is .Err(.Truncated)
+    }
+    let bytes = impulse_wav()
+    bytes.push_u32_le(0)
+    bytes.push_u32_le(std.u32.MAX)
+    bytes.put_u32_le(4, 48)
+    assert (try Wav.parse(bytes)) is .Err(.Truncated)
+    let clip = Clip.new(.{ sample_rate: std.u32.MAX }, [0.0, 0.0])?
+    assert (try encode_wav(clip, .S32)) is .Err(.TooLarge)
+}
+
+test "reject bad identifiers, missing chunks, duplicates and data before format" {
+    for at in [0u64, 8] {
+        let bytes = impulse_wav()
+        bytes[at] = 0
+        assert (try Wav.parse(bytes)) is .Err(.InvalidContainer)
+    }
+    let bytes = impulse_wav()
+    bytes[36] = 0
+    assert (try Wav.parse(bytes)) is .Err(.MissingData)
+    bytes[36] = 100
+    bytes[12] = 0
+    assert (try Wav.parse(bytes)) is .Err(.MissingFormat)
+    bytes[12] = 102
+    let reversed = std.bytes.Bytes.new()
+    reversed.push_bytes(bytes.view_of()[..12])
+    reversed.push_bytes(bytes.view_of()[36..])
+    reversed.push_bytes(bytes.view_of()[12..36])
+    assert (try Wav.parse(reversed.view_of())) is .Err(.MissingFormat)
+    bytes.push_u32_le(0)
+    bytes.push_u32_le(0)
+    bytes.put_u32_le(4, 48)
+    for at in [12u64, 36] {
+        let id = std.bytes.load_u32_le(bytes, at)
+        bytes.put_u32_le(48, id)
+        assert (try Wav.parse(bytes)) is .Err(.DuplicateChunk)
+    }
+}
+
+test "check channel and sample rates, alignment, tag, bit width and whole frames" {
+    for at in [22u64, 24, 28, 32] {
+        let bytes = impulse_wav()
+        bytes.put_u16_le(at, 0)
+        assert (try Wav.parse(bytes)) is .Err(.InvalidFormat)
+    }
+    let bytes = impulse_wav()
+    bytes.put_u16_le(20, 3)
+    assert (try Wav.parse(bytes)) is .Err(.UnsupportedEncoding)
+    bytes.put_u16_le(20, 1)
+    bytes.put_u16_le(34, 12)
+    assert (try Wav.parse(bytes)) is .Err(.UnsupportedEncoding)
+    bytes.put_u16_le(34, 16)
+    bytes.put_u16_le(32, 2)
+    bytes.put_u32_le(28, 16000)
+    assert (try Wav.parse(bytes)) is .Err(.PartialFrame)
+    bytes.put_u32_le(40, 0)
+    bytes.put_u32_le(4, 36)
+    assert (try Wav.parse(bytes.view_of()[..44])) is .Err(.EmptyData)
+}
+
+test "float WAV checks fact and validates only the samples requested" {
+    let clip = Clip.new(.{ channels: 1 }, [1.5, 0.0])?
+    let bytes = encode_wav(clip, .F32)?
+    bytes.put_u32_le(46, 1)
+    assert (try Wav.parse(bytes)) is .Err(.InvalidFormat)
+    bytes.put_u32_le(46, 2)
+    bytes.put_u32_le(62, 0x7fc00000)
+    let wav = Wav.parse(bytes)?
+    let out: [f32; 2] = [9.0, 9.0]
+    assert (try wav.read_into(0, mut out)) is .Err(.InvalidSample)
+    assert out[0] == 9.0 && out[1] == 9.0
+    assert wav.read_into(0, mut out[..1])? == 1
+    assert out[0] == 1.5 && out[1] == 9.0
+    assert (try decode_wav(bytes)) is .Err(.InvalidSample)
+}
+
+test "read a 16-byte IEEE float format without fact" {
+    let bytes = impulse_wav()
+    bytes.put_u16_le(20, 3)
+    bytes.put_u32_le(28, 32000)
+    bytes.put_u16_le(32, 4)
+    bytes.put_u16_le(34, 32)
+    bytes.put_u32_le(40, 4)
+    bytes.put_u32_le(44, 0xc0000000)
+    let clip = decode_wav(bytes)?
+    assert clip.frames() == 1 && clip.samples()[0] == -2.0
+}
