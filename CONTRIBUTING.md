@@ -15,6 +15,12 @@ For signal processing changes, run the [sample comparison](README.md#check-the-s
 and extend both drivers when the reference offers a matching operation. Keep fixtures synthetic
 and deterministic. Test different block boundaries and malformed input.
 
+After committing packaging or FFI changes, run `python tools/check_packages.py` from a
+trusted checkout. The script creates disposable consumer workspaces from the local Git
+commit. It checks Git dependencies with an isolated cache, then the
+[local native adapter layout](README.md#local-device-integration). It runs the streaming
+example and builds the platform probe without opening a device. No push or download is required.
+
 On Linux, Blood links with Clang 16 or later. For the whole workspace on Debian or Ubuntu, run
 `sudo apt install clang lld libasound2-dev libpulse-dev`. Only the separate
 [PulseAudio smoke test](docs/linux.md#test-without-speakers) needs the `pulseaudio` executable.
