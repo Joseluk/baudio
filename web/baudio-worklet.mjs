@@ -58,6 +58,10 @@ class BaudioProcessor extends AudioWorkletProcessor {
         }
         let ok = 0;
         switch (op) {
+            case "sync":
+                if (!uint32(message.id)) break;
+                this.port.postMessage({ synced: message.id });
+                return;
             case "play":
                 if (!uint32(message.clip) || !uint32(message.delay ?? 0)) break;
                 ok = api.baudio_play(handle, slot, message.clip, message.volume ?? 1,

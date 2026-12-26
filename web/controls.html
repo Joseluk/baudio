@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>baudio offline control check</title>
+<h1>baudio offline control check</h1>
+<p id="result">Checking pause, seek, gain, balance and stop across 1,024 frames…</p>
+<script type="module">
+import { syncCommands } from "./commands.mjs";
+
+const result = document.getElementById("result");
+try {
+    const rate = 48000;
+    const context = new OfflineAudioContext(2, 1024, rate);
+    const module = await WebAssembly.compileStreaming(fetch("baudio.wasm"));
+    await context.audioWorklet.addModule("baudio-worklet.mjs");
+    const samples = Float32Array.from({ length: 1024 }, (_, i) => ((i * 37 + 13) % 97 - 48) / 64);
+    const node = new AudioWorkletNode(context, "baudio", {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        processorOptions: {
+            module,
+            voices: 1,
+            clips: [{ samples, channels: 1, rate }],
+            initial: [{ op: "play", slot: 0, clip: 1 }],
+        },
+    });
+    const error = new Promise((_, reject) => {
+        node.onprocessorerror = () => reject(new Error("Worklet processor error"));
+        node.port.onmessage = event => {
+            if (event.data.rejected) reject(new Error(JSON.stringify(event.data)));
+        };
+    });
+    node.connect(context.destination);
+    const pauses = [256, 512, 768].map(frame => context.suspend(frame / rate));
+    const commands = [
+        [{ op: "paused", value: true }],
+        [{ op: "seek", frame: 47 }, { op: "volume", value: 0.5 },
+            { op: "pan", value: -0.5 }, { op: "paused", value: false }],
+        [{ op: "stop" }],
+    ];
+    const rendering = context.startRendering();
+    for (let i = 0; i < pauses.length; ++i) {
+        await Promise.race([pauses[i], error]);
+        for (const command of commands[i]) node.port.postMessage(command);
+        await Promise.race([syncCommands(node.port), error]);
+        await context.resume();
+    }
+    const rendered = await Promise.race([rendering, error]);
+    node.port.postMessage({ op: "close" });
+    node.disconnect();
+    for (let channel = 0; channel < 2; ++channel) {
+        const output = rendered.getChannelData(channel);
+        for (let i = 0; i < output.length; ++i) {
+            let expected = 0;
+            if (i < 256) expected = samples[i];
+            if (i >= 512 && i < 768) expected = samples[47 + i - 512] * (channel ? 0.25 : 0.5);
+            if (output[i] !== expected) {
+                throw new Error(`Channel ${channel}, frame ${i} expected ${expected}, got ${output[i]}`);
+            }
+        }
+    }
+    result.textContent = "PASS — 1,024 stereo frames matched after three acknowledged control batches.";
+} catch (error) {
+    result.textContent = "FAIL — " + error.message;
+    console.error(error);
+}
+</script>
+</html>

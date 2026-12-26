@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 PAGES = {
     "/": ("text/html; charset=utf-8", ROOT / "web" / "offline.html"),
+    "/controls": ("text/html; charset=utf-8", ROOT / "web" / "controls.html"),
+    "/commands.mjs": ("text/javascript", ROOT / "web" / "commands.mjs"),
     "/baudio-worklet.mjs": ("text/javascript", ROOT / "web" / "baudio-worklet.mjs"),
     "/baudio.wasm": ("application/wasm", ROOT / "target" / "baudio.wasm"),
 }

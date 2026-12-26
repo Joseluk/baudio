@@ -1,6 +1,8 @@
 // Instantiate the real freestanding module and drive its processor without an audio device.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { MessageChannel } from "node:worker_threads";
+import { syncCommands } from "../web/commands.mjs";
 
 const file = process.argv[2] ?? "target/baudio.wasm";
 const module = await WebAssembly.compile(await readFile(file));
@@ -97,6 +99,29 @@ assert.deepEqual(rejected, []);
 send({ op: "play", slot: 99, clip: 1 });
 send({ op: "play", slot: 2 ** 32, clip: 1 });
 assert.deepEqual(rejected, [{ rejected: "play", slot: 99 }, { rejected: "play", slot: 2 ** 32 }]);
+const { port1, port2 } = new MessageChannel();
+port2.onmessage = event => player.command(event.data);
+player.port.postMessage = data => port2.postMessage(data);
+const failures = [];
+port1.onmessage = event => {
+    if (event.data.rejected) failures.push(event.data.rejected);
+};
+port1.postMessage({ op: "play", clip: 1 });
+port1.postMessage({ op: "paused", value: true });
+await syncCommands(port1);
+assert.deepEqual(pull(1), [[0], [0]]);
+port1.postMessage({ op: "seek", frame: 2 });
+port1.postMessage({ op: "volume", value: 0.5 });
+port1.postMessage({ op: "paused", value: false });
+port1.postMessage({ op: "invalid" });
+await Promise.all([syncCommands(port1), syncCommands(port1)]);
+assert.deepEqual(failures, ["invalid"]);
+assert.deepEqual(pull(1), [[-0.25], [-0.25]]);
+await assert.rejects(syncCommands(port1, 0), RangeError);
+port2.onmessage = () => {};
+await assert.rejects(syncCommands(port1, 30), /Timed out/);
+port1.close();
+port2.close();
 send({ op: "close" });
 assert.equal(player.process([], []), false);
 console.log("Freestanding WebAssembly and AudioWorklet callback checks passed.");

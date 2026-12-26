@@ -24,6 +24,8 @@ Keep the generated header with the library so pointer widths and function declar
 To check the real browser callback, run `python tools/serve_web.py` and open
 [the offline check](http://127.0.0.1:8080/) in a Web Audio browser. It uses
 `OfflineAudioContext` and compares all 513 stereo frames against a pair of delayed impulses.
+The [control check](http://127.0.0.1:8080/controls) renders 1,024 frames. It suspends at
+frames 256, 512 and 768 to test pause, seek, volume, balance, resume and stop.
 No microphone, device output or external resources are involved. Stop the local server with Ctrl+C.
 
 ## Web Audio
@@ -77,7 +79,33 @@ The processor reserves an interleaved buffer at setup. Each
 [render quantum](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletProcessor/process)
 is split into the two planar outputs. Set `maxFrames` to cover the largest expected callback
 (default 2,048). Oversize blocks are silenced. Commands apply between callbacks. A delay on
-`play` counts frames from the next rendered block.
+`play` counts frames from the first rendered block after command delivery.
+
+### Confirm command delivery
+
+`postMessage` is asynchronous. Immediately resuming a suspended offline context can start the
+next render quantum before the processor handles a control. Use the optional
+[`syncCommands` helper](../web/commands.mjs) when the host needs an acknowledgement.
+
+```js
+import { syncCommands } from "./commands.mjs"
+
+// Once the offline context has reached a scheduled suspension
+node.port.postMessage({ op: "seek", slot: 0, frame: 47 })
+node.port.postMessage({ op: "volume", slot: 0, value: 0.5 })
+node.port.postMessage({ op: "paused", slot: 0, value: false })
+await syncCommands(node.port)
+await context.resume()
+```
+
+The helper sends `{ op: "sync", id }` and listens for the matching `{ synced: id }`.
+Each acknowledgement means that the processor has handled all preceding messages on that
+port, including any rejections. Handle `rejected` messages separately. Use one sender per
+port and reserve `sync` IDs for the helper. Send the barrier before `close`.
+The promise rejects on timeout (5,000 ms by default, configurable as the second argument).
+A timeout does not cancel messages already sent. No acknowledgement work runs in `process`.
+Live playback continues while messages travel. This protocol does not guarantee sample-accurate
+wall-clock scheduling on a running device.
 
 ## Native calls
 
