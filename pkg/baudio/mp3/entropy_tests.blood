@@ -1,0 +1,39 @@
+namespace baudio.mp3
+
+test "a zero-padded lookup cannot consume the next part" {
+    let data: [u8; 2] = [254, 191]
+    let bits = Bits { data, at: 7, end: 10 }
+    let out: [f64; 2] = [0.0, 0.0]
+    // 01, 0 is (+1, 0) in book 1.
+    pair(mut bits, 1, mut out)?
+    assert bits.at == 10 && out[0] == 1.0 && out[1] == 0.0
+    bits.at = 7
+    bits.end = 9
+    assert (try pair(mut bits, 1, mut out)) is .Err(.InvalidData)
+}
+
+test "count1 discards an incomplete sign group" {
+    let data: [u8; 1] = [90]
+    let bits = Bits { data, end: 5 }
+    let out: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    assert !quad(mut bits, true, mut out)
+    assert bits.at == 0 && out[0] == 0.0
+    bits.end = 6
+    assert quad(mut bits, true, mut out)
+    assert bits.at == 6 && out[0] == -1.0 && out[2] == 1.0
+}
+
+test "mixed blocks begin with two long subbands and interleave three short windows" {
+    let frame = silent_frame()
+    let h = header(frame)?
+    let g = Granule { mixed: true, block: 2, gain: 210, subgain: [0, 1, 2] }
+    let scales = Vec.filled(39, 0u64)
+    let coded = Vec.filled(576, 0.0f64)
+    coded[35] = -1.0
+    coded[40] = 1.0
+    coded[44] = 1.0
+    let out = Vec.filled(576, 0.0f64)
+    let dst = out.view_of_mut()
+    spectrum(h, g, scales, coded, mut dst)
+    assert out[35] == -1.0 && out[36] == 0.0 && out[37] == 0.25 && out[38] == 0.0625
+}

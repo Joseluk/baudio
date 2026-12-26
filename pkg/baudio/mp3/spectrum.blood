@@ -1,0 +1,83 @@
+/// Scale factors, requantization and reordering from coded order to subband order.
+namespace baudio.mp3
+
+// Decode the four field widths and their partition row. MPEG-2/2.5
+// packs them as a mixed-radix number in one of three ranges.
+priv fn widths(h: Header, g: Granule, mut sizes: [u64]) -> u64 {
+    if h.mpeg1 {
+        let code = SCALE_BITS[g.compress].to_u64()
+        sizes[0] = code >> 2
+        sizes[1] = code >> 2
+        sizes[2] = code & 3
+        sizes[3] = code & 3
+        return 0
+    }
+    let row = if g.compress < 400 { 0u64 } else if g.compress < 500 { 1u64 } else { 2u64 }
+    let code = g.compress - (if row == 0 { 0u64 } else if row == 1 { 400u64 } else { 500u64 })
+    for i in 0..4 {
+        let index = 3 - i
+        let radix = RADICES[row * 4 + index].to_u64()
+        sizes[index] = code % radix
+        code /= radix
+    }
+    row + 1
+}
+
+priv fn factors(mut bits: Bits, h: Header, g: Granule, mut scales: [u64]) fails { Error } {
+    let sizes: [u64; 4] = [0, 0, 0, 0]
+    let row = widths(h, g, mut sizes)
+    let kind = if g.block != 2 { 0u64 } else if g.mixed { 1u64 } else { 2u64 }
+    let index = kind * 28 + row * 4
+    let at = 0u64
+    for i in 0..4 {
+        let count = PARTITIONS[index + i].to_u64()
+        // SCFSI refers to the previous granule of this channel.
+        if g.reuse & (8u64 >> i) == 0 {
+            for j in at..at + count { scales[j] = take(mut bits, sizes[i])? }
+        }
+        at += count
+    }
+    for j in at..scales.len() { scales[j] = 0 }
+}
+
+priv fn multiplier(g: Granule, factor: u64, subgain: u64) -> f64 {
+    let exponent = g.gain.to_f64() - 210.0 - (g.scale * factor + 8 * subgain).to_f64()
+    2.0f64.pow(exponent * 0.25)
+}
+
+priv fn spectrum(h: Header, g: Granule, scales: [u64], coded: [f64], mut dst: [f64]) {
+    let long = if g.block != 2 { 22u64 } else if !g.mixed { 0u64 } else if h.mpeg1 { 8u64 } else { 6u64 }
+    let at = 0u64
+    for band in 0..long {
+        let factor = scales[band]
+        if g.pre && band >= 11 && band < 21 { factor += PREAMP[band - 11].to_u64() }
+        let gain = multiplier(g, factor, 0)
+        let width = LONG_BANDS[h.rate_index * 22 + band].to_u64()
+        for i in at..at + width { dst[i] = coded[i] * gain }
+        at += width
+    }
+    if g.block == 2 {
+        let first = if g.mixed { 3u64 } else { 0u64 }
+        for band in first..13 {
+            let width = SHORT_BANDS[h.rate_index * 13 + band].to_u64()
+            for window in 0..3 {
+                let factor = scales[long + (band - first) * 3 + window]
+                let gain = multiplier(g, factor, g.subgain[window])
+                for i in 0..width {
+                    dst[at + i * 3 + window] = coded[at + window * width + i] * gain
+                }
+            }
+            at += width * 3
+        }
+    }
+}
+
+priv fn midside(mut samples: [f64]) {
+    let k = 0.7071067811865476f64
+    for i in 0..576 {
+        let mid = samples[i]
+        let side = samples[576 + i]
+        samples[i] = (mid + side) * k
+        samples[576 + i] = (mid - side) * k
+    }
+}
