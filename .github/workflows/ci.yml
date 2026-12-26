@@ -27,7 +27,7 @@ jobs:
       - name: Install Linux adapter dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld libasound2-dev libpulse-dev pulseaudio
+          sudo apt-get install -y --no-install-recommends clang lld ffmpeg libasound2-dev libpulse-dev pulseaudio
       - run: blood check
       - run: blood lint
       - run: blood test --release
@@ -37,6 +37,10 @@ jobs:
           mkdir -p target
           blood build samples.main --release -o target/samples
           python3 tools/compare.py --candidate target/samples
+      - name: Check synthetic FLAC streams against source PCM and miniaudio
+        run: |
+          blood build flac_check.main --release -o target/flac-check
+          python3 tools/compare_flac.py --candidate target/flac-check
       - name: Exercise PulseAudio on an isolated null sink
         run: |
           blood build linux_output.main --release -o target/linux-output

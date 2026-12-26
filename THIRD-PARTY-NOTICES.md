@@ -13,8 +13,8 @@ Doppler calculations of `ma_spatializer`. The scaling and truncation rules in
 `pkg/baudio/encoding.blood` follow the scalar `ma_pcm_*_to_f32__reference` and
 `ma_pcm_f32_to_*__reference` functions with no dither. `pkg/baudio/resampler.blood`
 adapts the clock and low-pass stages of `ma_linear_resampler`, `ma_lpf`, `ma_lpf2` and
-`ma_biquad`. The test program in
-`tools/reference` calls the original implementation separately. The header is downloaded only for comparison.
+`ma_biquad`. The test programs in `tools/reference` call the original implementation separately,
+including its FLAC decoder. The header is downloaded only for comparison.
 
 ```text
 This software is available as a choice of the following licenses. Choose

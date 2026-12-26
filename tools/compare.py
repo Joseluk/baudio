@@ -37,7 +37,7 @@ for encoding in ("u8", "s16", "s24", "s32", "f32"):
     CASES.extend([(f"packed-{encoding}", 53, 1), (f"decoded-{encoding}", 53, 1)])
 
 
-def build_reference(directory, header, clang, native):
+def build_reference(directory, header, clang, native, driver="mixer"):
     revision = TOOLS.parent / "pkg" / "baudio" / "lib.blood"
     if f'MINIAUDIO_REVISION: str = "{REVISION}"' not in revision.read_text(encoding="utf-8"):
         raise ValueError("the reference commit differs from baudio.MINIAUDIO_REVISION")
@@ -51,8 +51,8 @@ def build_reference(directory, header, clang, native):
         raise ValueError(f"miniaudio.h SHA-256 mismatch: expected {SHA256}, got {digest}")
     (directory / "miniaudio.h").write_bytes(data)
 
-    source = TOOLS / "reference" / "mixer.c"
-    exe = directory / ("mixer.exe" if os.name == "nt" else "mixer")
+    source = TOOLS / "reference" / f"{driver}.c"
+    exe = directory / (driver + (".exe" if os.name == "nt" else ""))
     command = [clang, "-std=gnu11", "-I", directory, source, "-o", exe]
     if not native:
         # ma_rsqrtf otherwise uses approximate RSQRTSS on x86, even for unit vectors.
