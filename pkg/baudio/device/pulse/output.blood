@@ -1,0 +1,174 @@
+/// Asynchronous PulseAudio playback. One nonblocking main loop per output.
+namespace baudio.device.pulse
+
+@repr(C) @derive(Copy)
+struct SampleSpec {
+    sample: i32
+    rate: u32
+    channels: u8
+}
+
+@repr(C) @derive(Copy)
+struct BufferAttr {
+    maxlength: u32 = std.u32.MAX
+    tlength: u32
+    prebuf: u32 = std.u32.MAX
+    minreq: u32 = std.u32.MAX
+    fragsize: u32 = std.u32.MAX
+}
+
+@repr(transparent) @derive(Copy)
+struct Mainloop { priv raw: u64 }
+
+@repr(transparent) @derive(Copy)
+struct Context { priv raw: u64 }
+
+@repr(transparent) @derive(Copy)
+struct Stream { priv raw: u64 }
+
+pub extern service Pulse {
+    @target(os: "linux")
+    priv fn new_loop() -> Mainloop = "pa_mainloop_new"
+    @target(os: "linux")
+    priv fn api(events: Mainloop) -> Option<std.ffi.MutPtr<u8>> = "pa_mainloop_get_api"
+    @target(os: "linux")
+    priv fn iterate(events: Mainloop, block: i32, result: Option<std.ffi.MutPtr<i32>>) -> i32 = "pa_mainloop_iterate"
+    @target(os: "linux")
+    priv fn free(events: Mainloop) = "pa_mainloop_free"
+
+    @target(os: "linux")
+    priv fn new_context(api: std.ffi.MutPtr<u8>, name: std.ffi.CStr) -> Context = "pa_context_new"
+    @target(os: "linux")
+    priv fn connect(context: Context, server: Option<std.ffi.CStr>, flags: u32,
+        spawn: Option<std.ffi.Ptr<u8>>) -> i32 = "pa_context_connect"
+    @target(os: "linux")
+    priv fn context_state(context: Context) -> i32 = "pa_context_get_state"
+    @target(os: "linux")
+    priv fn error(context: Context) -> i32 = "pa_context_errno"
+    @target(os: "linux")
+    priv fn disconnect(context: Context) = "pa_context_disconnect"
+    @target(os: "linux")
+    priv fn release(context: Context) = "pa_context_unref"
+
+    @target(os: "linux")
+    priv fn new_stream(context: Context, name: std.ffi.CStr, spec: SampleSpec,
+        map: Option<std.ffi.Ptr<u8>>) -> Stream = "pa_stream_new"
+    @target(os: "linux")
+    priv fn playback(stream: Stream, sink: Option<std.ffi.Ptr<u8>>, buffers: BufferAttr, flags: u32,
+        volume: Option<std.ffi.Ptr<u8>>, sync: Option<std.ffi.Ptr<u8>>) -> i32 = "pa_stream_connect_playback"
+    @target(os: "linux")
+    priv fn stream_state(stream: Stream) -> i32 = "pa_stream_get_state"
+    @target(os: "linux")
+    priv fn writable(stream: Stream) -> u64 = "pa_stream_writable_size"
+    @target(os: "linux")
+    priv fn write(stream: Stream, @ptr samples: [f32], bytes: u64, release: Option<std.ffi.Ptr<u8>>,
+        offset: i64, seek: i32) -> i32 = "pa_stream_write"
+    @target(os: "linux")
+    priv fn stop(stream: Stream) -> i32 = "pa_stream_disconnect"
+    @target(os: "linux")
+    priv fn unref(stream: Stream) = "pa_stream_unref"
+}
+
+pub linear struct Output {
+    priv format: baudio.Format
+    priv events: Mainloop
+    priv context: Context
+    priv stream: Option<Stream> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    UnsupportedTarget
+    InvalidFormat
+    Mainloop
+    Context
+    Connect(i32)
+    Playback(i32)
+    FormatMismatch
+    Write(i32)
+    InvalidCount
+}
+
+/// Begin connecting to a server (.None for the configured default). Never spawn a daemon.
+pub fn Output.open(format: baudio.Format, server: Option<std.ffi.CStr>) -> Output
+    needs { Pulse } fails { Error } {
+    if !std.os.linux() { fail .UnsupportedTarget }
+    if format.channels == 0 || format.channels > 2 || format.sample_rate == 0 || format.sample_rate > 384000 {
+        fail .InvalidFormat
+    }
+    let events = Pulse.new_loop()
+    if events.raw == 0 { fail .Mainloop }
+    errdefer Pulse.free(events)
+    let .Some(api) = Pulse.api(events) else { fail .Mainloop }
+    let context = Pulse.new_context(api, c"baudio")
+    if context.raw == 0 { fail .Context }
+    errdefer Pulse.release(context)
+    if Pulse.connect(context, server, 1, .None) < 0 { // PA_CONTEXT_NOAUTOSPAWN
+        fail .Connect(Pulse.error(context))
+    }
+    Output { format, events, context }
+}
+
+priv fn start(context: Context, format: baudio.Format) -> Stream needs { Pulse } fails { Error } {
+    if !std.os.linux() { fail .UnsupportedTarget }
+    let spec = SampleSpec { sample: 5, rate: format.sample_rate, channels: format.channels.to_u8() } // FLOAT32LE
+    let stream = Pulse.new_stream(context, c"playback", spec, .None)
+    if stream.raw == 0 { fail .Playback(Pulse.error(context)) }
+    errdefer Pulse.unref(stream)
+    let frames = std.num.max(1u32, format.sample_rate / 25) // 40 ms
+    let buffers = BufferAttr { tlength: frames * format.channels.to_u32() * 4 }
+    if Pulse.playback(stream, .None, buffers, 0x2000, .None, .None) < 0 { // PA_STREAM_ADJUST_LATENCY
+        fail .Playback(Pulse.error(context))
+    }
+    stream
+}
+
+/// Service pending events even on an empty queue, then try at most one contiguous span.
+pub fn Output.pump(mut out: Output, mut queue: baudio.device.Queue, limit: u64) -> u64
+    needs { Pulse } fails { Error } {
+    if !std.os.linux() { fail .UnsupportedTarget }
+    if queue.format() != out.format { fail .FormatMismatch }
+    if Pulse.iterate(out.events, 0, .None) < 0 { fail .Mainloop }
+    let state = Pulse.context_state(out.context)
+    if state >= 1 && state <= 3 { return 0 } // connecting, authorizing, setting name
+    if state != 4 { fail .Connect(Pulse.error(out.context)) } // PA_CONTEXT_READY
+    let .Some(stream) = out.stream else {
+        out.stream = .Some(start(out.context, out.format)?)
+        return 0
+    }
+    let status = Pulse.stream_state(stream)
+    if status == 1 { return 0 } // PA_STREAM_CREATING
+    if status != 2 { fail .Playback(Pulse.error(out.context)) } // PA_STREAM_READY
+    if limit == 0 || queue.len() == 0 { return 0 }
+    let bytes = Pulse.writable(stream)
+    let .Some(frames) = frame_limit(out.format, limit, bytes) else {
+        fail .Write(Pulse.error(out.context))
+    }
+    let samples = queue.peek(frames)
+    if samples.len() == 0 { return 0 }
+    // A null free callback tells PulseAudio to copy the data before returning.
+    let rc = Pulse.write(stream, samples, samples.len() * 4, .None, 0, 0)
+    if rc < 0 { fail .Write(Pulse.error(out.context)) }
+    let count = samples.len() / out.format.channels
+    if (try queue.consume(count)) is .Err(_) { fail .InvalidCount }
+    count
+}
+
+priv fn frame_limit(format: baudio.Format, limit: u64, bytes: u64) -> Option<u64> {
+    if bytes == std.u64.MAX { return .None } // pa_stream_writable_size returns (size_t)-1 on error.
+    .Some(std.num.min(limit, bytes / (4 * format.channels)))
+}
+
+/// Disconnect immediately and release the stream, context and main loop in dependency order.
+pub fn Output.close(move out: Output) needs { Pulse } {
+    let Output { stream, context, events, .. } = move out
+    if std.os.linux() {
+        if stream is .Some(s) {
+            let _ = Pulse.stop(s)
+            Pulse.unref(s)
+        }
+        Pulse.disconnect(context)
+        Pulse.release(context)
+        Pulse.free(events)
+    }
+}

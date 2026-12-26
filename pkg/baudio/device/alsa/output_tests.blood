@@ -1,0 +1,62 @@
+namespace baudio.device.alsa
+
+test "short writes commit only accepted frames and errors preserve the suffix" {
+    let queue = baudio.device.Queue.new(.{}, 4)?
+    let samples: Vec<f32> = [0.25, -0.25, 0.5, -0.5, 0.75, -0.75]
+    assert queue.write(samples.view_of())? == 3
+    assert commit(mut queue, 3, 1)? == 1
+    assert commit(mut queue, 2, 0)? == 0
+    assert commit(mut queue, 2, -std.os.EAGAIN.to_i64())? == 0
+    assert commit(mut queue, 2, -std.os.EINTR.to_i64())? == 0
+    assert (try commit(mut queue, 1, 2)) is .Err(.InvalidCount)
+    assert (try commit(mut queue, 3, 3)) is .Err(.InvalidCount)
+    assert (try commit(mut queue, 2, -5)) is .Err(.Write(-5))
+    assert queue.peek(4).to_vec() == [0.5, -0.5, 0.75, -0.75]
+}
+
+priv fn probe(format: baudio.Format) needs { Pcm } fails { Error } {
+    let out = Output.open(format, c"null")?
+    out.close()?
+}
+
+test "ALSA rejects invalid formats before setup and fails closed on other targets" {
+    provide { Pcm } {
+        if std.os.linux() {
+            assert (try probe(.{ channels: 0 })) is .Err(.InvalidFormat)
+            assert (try probe(.{ channels: 3 })) is .Err(.InvalidFormat)
+            assert (try probe(.{ sample_rate: 0 })) is .Err(.InvalidFormat)
+            assert (try probe(.{ sample_rate: 384001 })) is .Err(.InvalidFormat)
+        } else {
+            assert (try probe(.{})) is .Err(.UnsupportedTarget)
+        }
+    }
+}
+
+test "ALSA null PCM accepts mono and stereo in bounded spans across wrap" {
+    provide { Pcm } {
+        if std.os.linux() {
+            for channels in 1u64..3 {
+                let format = baudio.Format { channels }
+                let out = Output.open(format, c"null")?
+                defer out.close()?
+                let queue = baudio.device.Queue.new(format, 4)?
+                let other = baudio.device.Queue.new(.{ channels, sample_rate: 44100 }, 2)?
+                assert (try out.pump(mut other, 1)) is .Err(.FormatMismatch)
+                assert out.pump(mut queue, 4)? == 0
+                let samples = Vec.filled(3 * channels, 0.0f32)
+                assert queue.write(samples.view_of())? == 3
+                assert out.pump(mut queue, 0)? == 0
+                // The null PCM has no clock. Inject an underrun result at the write boundary.
+                assert finish(out, mut queue, 3, -std.os.EPIPE.to_i64())? == 0
+                assert queue.len() == 3
+                assert out.pump(mut queue, 2)? == 2
+                assert queue.write(samples.view_of())? == 3
+                assert out.pump(mut queue, std.u64.MAX)? == 2
+                assert out.pump(mut queue, std.u64.MAX)? == 2
+                assert queue.len() == 0
+            }
+        } else {
+            assert (try probe(.{ channels: 1 })) is .Err(.UnsupportedTarget)
+        }
+    }
+}

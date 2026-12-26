@@ -1,0 +1,32 @@
+namespace baudio.device.pulse
+
+test "PulseAudio writable byte counts round down to whole frames before limiting" {
+    let mono = baudio.Format { channels: 1 }
+    let stereo = baudio.Format {}
+    assert frame_limit(stereo, 100, std.u64.MAX) is .None
+    assert frame_limit(stereo, 100, 0) is .Some(0)
+    assert frame_limit(stereo, 100, 7) is .Some(0)
+    assert frame_limit(stereo, 100, 15) is .Some(1)
+    assert frame_limit(mono, 100, 15) is .Some(3)
+    assert frame_limit(stereo, 0, 2048) is .Some(0)
+    assert frame_limit(mono, 2, std.u64.MAX - 1) is .Some(2)
+    assert frame_limit(stereo, std.u64.MAX, 2048) is .Some(256)
+}
+
+priv fn probe(format: baudio.Format) needs { Pulse } fails { Error } {
+    let out = Output.open(format, .Some(c"unix:/proc/self/baudio-no-such-socket"))?
+    out.close()
+}
+
+test "PulseAudio rejects invalid formats before connecting and fails closed on other targets" {
+    provide { Pulse } {
+        if std.os.linux() {
+            assert (try probe(.{ channels: 0 })) is .Err(.InvalidFormat)
+            assert (try probe(.{ channels: 3 })) is .Err(.InvalidFormat)
+            assert (try probe(.{ sample_rate: 0 })) is .Err(.InvalidFormat)
+            assert (try probe(.{ sample_rate: 384001 })) is .Err(.InvalidFormat)
+        } else {
+            assert (try probe(.{})) is .Err(.UnsupportedTarget)
+        }
+    }
+}
