@@ -1,0 +1,50 @@
+namespace baudio.vorbis
+
+test "packet fields cross byte boundaries but never the end of a packet" {
+    let bytes: [u8; 2] = [0x9f, 0x16]
+    let bits = Bits { bytes }
+    assert take(mut bits, 3)? == 7
+    assert take(mut bits, 10)? == 0x2d3
+    assert take(mut bits, 3)? == 0
+    assert take(mut bits, 0)? == 0
+    assert (try bit(mut bits)) is .Err(.Truncated)
+}
+
+test "codewords take the first available prefix including sparse and single entries" {
+    let tree = huffman([2, 0, 3, 1, 3])?
+    let book = Book { tree: move tree, dim: 1, values: [] }
+    // MSB-first tree paths 00 010 1 011, packed LSB first.
+    let bytes: [u8; 2] = [0xa8, 1]
+    let bits = Bits { bytes }
+    for id in [0u64, 2, 3, 4] { assert symbol(book, mut bits)? == id }
+    let one = Book { tree: huffman([0, 1])?, dim: 1, values: [] }
+    let both: [u8; 1] = [2]
+    let input = Bits { bytes: both }
+    assert symbol(one, mut input)? == 1 && symbol(one, mut input)? == 1
+    assert input.at == 2
+    assert (try huffman([0])) is .Err(.InvalidCodebook)
+    assert (try huffman([2])) is .Err(.InvalidCodebook)
+    assert (try huffman([2, 2])) is .Err(.InvalidCodebook)
+    assert (try huffman([1, 1, 2])) is .Err(.InvalidCodebook)
+}
+
+test "ordered codebook runs cannot exceed 32 bits or the entry budget" {
+    let empty: [u8; 2] = [63, 0]
+    let bits = Bits { bytes: empty }
+    assert (try lengths(mut bits, 1)) is .Err(.InvalidCodebook)
+    let too_many: [u8; 8] = [66, 67, 86, 2, 0, 0xff, 0xff, 0xff]
+    let packet = Bits { bytes: too_many }
+    let budget = Budget {}
+    assert (try read_book(mut packet, mut budget)) is .Err(.TooLarge)
+    assert lattice_size(26, 3) == 2 && lattice_size(27, 3) == 3
+    assert lattice_size(262144, 64) == 1
+}
+
+test "floor predictions stay within the lookup range" {
+    for limit in [64u64, 86, 128, 256] {
+        for y in 0..limit {
+            for v in 0..limit { assert unwrap_y(y, v, limit)? < limit }
+            assert (try unwrap_y(y, limit, limit)) is .Err(.InvalidPacket)
+        }
+    }
+}
