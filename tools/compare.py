@@ -28,6 +28,8 @@ CASES = [
     ("mix", 53, 2),
     ("impulse", 53, 2),
     ("space", 9, 3),  # left, right, Doppler ratio
+    *((f"map{n}", 4, n) for n in range(1, 9)),
+    ("movement", 25, 2),
     ("upsample", 53, 2),
     ("downsample", 53, 2),
     ("filtered-up", 53, 2),

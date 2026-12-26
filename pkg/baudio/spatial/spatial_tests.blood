@@ -59,7 +59,7 @@ test "surround layouts distinguish front, rear and side speakers and keep LFE no
     assert front.channel_gain(6, 2)? == 1.0 && front.channel_gain(6, 3)? == 1.0
     let right = spatialize(.{}, .{ position: .{ x: 1.0 } })?
     assert right.channel_gain(8, 6)? == 0.2 && right.channel_gain(8, 7)? == 1.0
-    assert (try right.channel_gain(5, 0)) is .Err(.InvalidLayout)
+    assert (try right.channel_gain(9, 0)) is .Err(.InvalidLayout)
     assert (try right.channel_gain(8, 8)) is .Err(.InvalidLayout)
     let mixer = Mixer.new(.{ channels: 4 }, 1)?
     let id = add_mono(mut mixer, [1.0])?
@@ -124,9 +124,29 @@ test "invalid spatial updates leave prior gains and playback intact" {
     assert (try mixer.place(v, .{ velocity: .{ x: nan } }, 1)) is .Err(.InvalidEmitter)
     assert (try mixer.place(v, .{ cone: .{ inner: 2.0, outer: 1.0 } }, 0)) is .Err(.InvalidEmitter)
     assert block(mut mixer, 1)? == [0.2, 1.0]
-    let other = Mixer.new(.{ channels: 3 }, 1)?
+    let other = Mixer.new(.{ channels: 9 }, 1)?
     let clip = add_mono(mut other, [0.5])?
     let voice = other.play(clip, .{})?
     assert (try other.place(voice, .{}, 0)) is .Err(.InvalidLayout)
-    assert block(mut other, 1)? == [0.5, 0.5, 0.5]
+    assert block(mut other, 1)? == Vec.filled(9, 0.5f32)
+}
+
+test "speaker layouts match the pinned defaults and a host can select quad explicitly" {
+    let source = spatialize(.{}, .{ position: .{ z: -1.0 } })?
+    assert source.channel_gain(3, 2)? == 1.0
+    assert source.channel_gain(4, 2)? == 1.0 && source.channel_gain(4, 3)? == 0.2
+    assert source.channel_gain(5, 3)? == 0.2 && source.channel_gain(5, 4)? == 0.2
+    assert source.channel_gain(6, 4)? == 0.5 && source.channel_gain(6, 5)? == 0.5
+    assert source.channel_gain(7, 4)? == 0.2 && source.channel_gain(7, 5)? == 0.5
+    let mixer = Mixer.new(.{ channels: 4 }, 1)?
+    let id = add_mono(mut mixer, [1.0])?
+    let v = mixer.play(id, .{ looping: true })?
+    mixer.place(v, .{ position: .{ z: -1.0 } }, 0)?
+    assert mixer.speaker(2)? == .FrontCenter && mixer.speaker(3)? == .BackCenter
+    assert (try mixer.speaker(4)) is .Err(.InvalidLayout)
+    assert (try mixer.set_speakers([.Mono], 0)) is .Err(.InvalidLayout)
+    mixer.set_speakers([.FrontLeft, .FrontRight, .BackLeft, .BackRight], 2)?
+    let out = block(mut mixer, 3)?
+    assert out[2] == 1.0 && out[10] == source.speaker_gain(.BackLeft)
+    assert close_enough(out[6], 0.6)
 }

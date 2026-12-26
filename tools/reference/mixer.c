@@ -163,6 +163,52 @@ static void positions(void)
     ma_spatializer_listener_uninit(&listener, NULL);
 }
 
+static void speakers(unsigned channels)
+{
+    const float points[][3] = {{2, 0, -1}, {-1, 0, 2}, {0, 1, -3}, {0, 0, 0}};
+    ma_spatializer_listener listener;
+    ma_spatializer_listener_config lc = ma_spatializer_listener_config_init(channels);
+    check(ma_spatializer_listener_init(&lc, NULL, &listener));
+    char name[16];
+    snprintf(name, sizeof name, "map%u", channels);
+    for (size_t i = 0; i < sizeof points / sizeof points[0]; ++i) {
+        ma_spatializer s;
+        ma_spatializer_config sc = ma_spatializer_config_init(1, channels);
+        sc.gainSmoothTimeInFrames = 0;
+        check(ma_spatializer_init(&sc, NULL, &s));
+        ma_spatializer_set_position(&s, points[i][0], points[i][1], points[i][2]);
+        float impulse = 1, out[8];
+        check(ma_spatializer_process_pcm_frames(&s, &listener, out, &impulse, 1));
+        emit(name, out, (int)channels);
+        ma_spatializer_uninit(&s, NULL);
+    }
+    ma_spatializer_listener_uninit(&listener, NULL);
+}
+
+static void movement(void)
+{
+    ma_spatializer_listener listener;
+    ma_spatializer_listener_config lc = ma_spatializer_listener_config_init(2);
+    check(ma_spatializer_listener_init(&lc, NULL, &listener));
+    ma_spatializer s;
+    ma_spatializer_config sc = ma_spatializer_config_init(1, 2);
+    sc.gainSmoothTimeInFrames = 13;
+    check(ma_spatializer_init(&sc, NULL, &s));
+    const int frames[] = {1, 7, 17};
+    const float x[] = {-1, 1, 0};
+    float input[17], out[34];
+    int start = 0;
+    for (int i = 0; i < 3; ++i) {
+        ma_spatializer_set_position(&s, x[i], 0, i == 2 ? -1 : 0);
+        for (int j = 0; j < frames[i]; ++j) input[j] = sample(10, start + j);
+        check(ma_spatializer_process_pcm_frames(&s, &listener, out, input, frames[i]));
+        emit("movement", out, 2 * frames[i]);
+        start += frames[i];
+    }
+    ma_spatializer_uninit(&s, NULL);
+    ma_spatializer_listener_uninit(&listener, NULL);
+}
+
 static void resample(const char *name, ma_uint32 rate_in, ma_uint32 rate_out, int filter)
 {
     ma_linear_resampler r;
@@ -214,6 +260,8 @@ int main(void)
         render(&cases[i]);
     }
     positions();
+    for (unsigned channels = 1; channels <= 8; ++channels) speakers(channels);
+    movement();
     resample("upsample", 44100, 48000, 0);
     resample("downsample", 48000, 32000, 0);
     resample("filtered-up", 44100, 48000, 1);

@@ -50,10 +50,23 @@ previous transition is still under way. A paused voice also pauses its ramp.
 |---|---|
 | 1 | Mono, no direction loss |
 | 2 | Left, right |
-| 4 | Front left, front right, back left, back right |
-| 6 | Front left, front right, center, LFE, back left, back right |
-| 8 | As for six, then side left and side right |
+| 3 | Front left, front right, center |
+| 4 | Front left, front right, center, back center |
+| 5 | Front left, front right, center, back left, back right |
+| 6 | Front left, front right, center, LFE, side left, side right |
+| 7 | Front left, front right, center, LFE, back center, side left, side right |
+| 8 | Front left, front right, center, LFE, back left, back right, side left, side right |
 
-Only the above layouts support placement. The LFE channel gets distance and cone gain without
+These are the defaults from miniaudio's spatializer, including its side-facing stereo pair.
+Placement supports one to eight output channels. Inspect `mixer.speaker(index)` or set the directions
+explicitly. For a four-channel quad output with a 64-frame transition, use
+
+```blood
+mixer.set_speakers([.FrontLeft, .FrontRight, .BackLeft, .BackRight], 64)?
+```
+
+Changing the map adjusts the gains of placed voices. Interleaved samples retain their order.
+The standalone `Spatial.channel_gain` uses the default map. For a custom direction use
+`Spatial.speaker_gain`. The LFE channel gets distance and cone gain without
 direction loss. Mono expansion feeds every output, with no crossover or bass management. These
 are speaker projections, with no binaural filtering, reflections or obstruction model.

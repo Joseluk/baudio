@@ -64,6 +64,7 @@ pub struct Mixer {
     priv buses: Vec<Bus>
     priv scratch: Vec<f32>
     priv listener: Listener = .{}
+    priv speakers: [Speaker; 8]
 }
 
 /// Allocate a bounded pool. Adding and removing clips are setup operations.
@@ -73,7 +74,7 @@ pub fn Mixer.new(format: Format, max_voices: u64) -> Mixer fails { Error } {
     Mixer {
         format, sources: [], voices: Vec.filled(max_voices, Voice {}),
         active: Active { words: Vec.filled((max_voices + 63) / 64, 0u64) },
-        buses: [Bus {}], scratch: []
+        buses: [Bus {}], scratch: [], speakers: standard_speakers(format.channels)
     }
 }
 

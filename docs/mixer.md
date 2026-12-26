@@ -108,8 +108,10 @@ deterministic arithmetic signals. The [reference driver](../tools/reference/mixe
 The original seven cases cover mono, stereo and four-channel streams, pan in both modes,
 gain, fades and accumulation. Each plays 53 frames in blocks of 1, 3, 7, 2, 17 and 23 frames.
 
-The spatial case checks two speaker gains and the Doppler ratio at nine placements. It uses
-`ma_spatializer_process_pcm_frames` with smoothing disabled. Two resampling cases exercise
+The spatial cases check two speaker gains and the Doppler ratio at nine placements,
+then four directions on each default map from mono through eight channels. They use
+`ma_spatializer_process_pcm_frames` with smoothing disabled. A movement case interrupts a
+13-frame speaker transition after seven frames and checks the next 17. Two resampling cases exercise
 44,100 → 48,000 Hz and 48,000 → 32,000 Hz. The reference uses `ma_linear_resampler` with
 `lpfOrder = 0`. The Blood driver prepends one silent source frame to match the initial history
 of that interpolator. This isolates rate conversion and interpolation from anti-alias filtering.

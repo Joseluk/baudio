@@ -124,25 +124,3 @@ priv fn locate(listener: Listener, source: Emitter) -> Spatial {
         strength: source.directional_factor, minimum: source.min_channel_gain
     }
 }
-
-priv fn known_layout(channels: u64) -> bool {
-    channels == 1 || channels == 2 || channels == 4 || channels == 6 || channels == 8
-}
-
-/// Channels follow mono, L/R, quad or 5.1/7.1 order. See docs/spatial.md for the map.
-pub fn Spatial.channel_gain(space: Spatial, channels: u64, channel: u64) -> f32 fails { Error } {
-    if !known_layout(channels) || channel >= channels { fail .InvalidLayout }
-    speaker(space, channels, channel)
-}
-
-priv fn speaker(space: Spatial, channels: u64, channel: u64) -> f32 {
-    if channels == 1 || space.strength == 0.0 { return space.gain }
-    let side = if channel % 2 == 0 { -space.right } else { space.right }
-    let projection = if channels == 2 || channel >= 6 { side }
-        else if channel < 2 { (side + space.front) * 0.7071 }
-        else if channels == 4 || channel >= 4 { (side - space.front) * 0.7071 }
-        else if channel == 2 { space.front }
-        else { return space.gain }
-    let direction = interpolate(1.0, projection.clamp(-1.0, 1.0), space.strength)
-    space.gain * ((direction + 1.0) * 0.5).max(space.minimum)
-}

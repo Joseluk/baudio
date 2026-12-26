@@ -17,11 +17,11 @@ priv fn channel_level(ramp: SpeakerRamp, channel: u64) -> f32 {
     interpolate(ramp.start[channel], ramp.end[channel], ramp.frame.to_f32() / ramp.frames.to_f32())
 }
 
-priv fn move_source(mut voice: Voice, spatial: Spatial, channels: u64, frames: u32) {
+priv fn move_source(mut voice: Voice, spatial: Spatial, speakers: [Speaker; 8], channels: u64, frames: u32) {
     for c in 0..channels {
         let start = channel_level(voice.space, c)
         voice.space.start[c] = start
-        voice.space.end[c] = speaker(spatial, channels, c)
+        voice.space.end[c] = spatial.speaker_gain(speakers[c])
     }
     voice.space.active = true
     voice.space.frames = frames
@@ -37,7 +37,7 @@ pub fn Mixer.place(mut mixer: Mixer, id: VoiceId, move emitter: Emitter, frames:
     if !known_layout(mixer.format.channels) { fail .InvalidLayout }
     check_emitter(emitter)?
     let spatial = locate(mixer.listener, emitter)
-    move_source(mut mixer.voices[i], spatial, mixer.format.channels, frames)
+    move_source(mut mixer.voices[i], spatial, mixer.speakers, mixer.format.channels, frames)
     mixer.voices[i].emitter = .Some(move emitter)
 }
 
@@ -52,12 +52,20 @@ pub fn Mixer.unplace(mut mixer: Mixer, id: VoiceId) fails { Error } {
 /// Update all placed voices. Ordinary voices are independent of the listener.
 pub fn Mixer.set_listener(mut mixer: Mixer, move listener: Listener, frames: u32) fails { Error } {
     check_listener(listener)?
-    for voice in mut mixer.voices {
-        if !voice.active { continue }
-        if voice.emitter is .Some(emitter) {
-            let spatial = locate(listener, emitter)
-            move_source(mut voice, spatial, mixer.format.channels, frames)
+    mixer.listener = move listener
+    update_scene(mut mixer, frames)
+}
+
+priv fn update_scene(mut mixer: Mixer, frames: u32) {
+    for word in 0..mixer.active.words.len() {
+        let mask = mixer.active.words[word]
+        while mask != 0 {
+            let i = word * 64 + mask.trailing_zeros()
+            mask &= mask - 1
+            if mixer.voices[i].emitter is .Some(emitter) {
+                let spatial = locate(mixer.listener, emitter)
+                move_source(mut mixer.voices[i], spatial, mixer.speakers, mixer.format.channels, frames)
+            }
         }
     }
-    mixer.listener = move listener
 }
