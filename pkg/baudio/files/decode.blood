@@ -1,0 +1,138 @@
+/// Byte-based format selection. File I/O stays in the application.
+namespace baudio.files
+
+@derive(Copy, Eq, Show)
+pub enum Codec { Wav, Flac, Mp3, Vorbis }
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    UnknownFormat
+    Wav(baudio.WavError)
+    Flac(baudio.flac.Error)
+    Mp3(baudio.mp3.Error)
+    Vorbis(baudio.vorbis.Error)
+    PartialFrame
+    FormatMismatch
+    Failed
+}
+
+/// Select a parser by signature. This alone does not establish that the stream is valid.
+pub fn identify(data: [u8]) -> Codec fails { Error } {
+    if data.len() >= 4 {
+        if std.bytes.eq(data[..4], "RIFF") { return .Wav }
+        if std.bytes.eq(data[..4], "fLaC") { return .Flac }
+        if std.bytes.eq(data[..4], "OggS") { return .Vorbis }
+        if data[0] == 255 && (data[1] & 0xe6) == 0xe2 { return .Mp3 }
+    }
+    if data.len() >= 3 && std.bytes.eq(data[..3], "ID3") { return .Mp3 }
+    fail .UnknownFormat
+}
+
+/// Limit the decoded interleaved float payload in bytes. Preserve the underlying parser error.
+pub fn decode(data: [u8], max_bytes: u64) -> baudio.Clip fails { Error } {
+    let kind = identify(data)?
+    match kind {
+        .Wav => try {
+            let wave = baudio.Wav.parse(data)?
+            wave.decode(max_bytes)?
+        } catch { e => fail .Wav(e) },
+        .Flac => try { baudio.flac.decode(data, max_bytes)? } catch { e => fail .Flac(e) },
+        .Mp3 => try { baudio.mp3.decode(data, max_bytes)? } catch { e => fail .Mp3(e) },
+        .Vorbis => try { baudio.vorbis.decode(data, max_bytes)? } catch { e => fail .Vorbis(e) }
+    }
+}
+
+/// An incremental PCM reader borrowing the complete encoded stream.
+pub struct Decoder {
+    // Only the chosen reader has a slot. The backing byte slices stay borrowed while the
+    // selected decoder is mutated in place, without cloning it between block reads.
+    priv wave: Option<baudio.Wav> = .None
+    priv flac: Vec<baudio.flac.Decoder> = []
+    priv mp3: Vec<baudio.mp3.Decoder> = []
+    priv vorbis: Vec<baudio.vorbis.Decoder> = []
+    priv failed: bool = false
+    priv kind: Codec
+    priv format: baudio.Format
+    priv frames: Option<u64>
+    priv position: u64 = 0
+    priv finished: bool = false
+}
+
+pub fn Decoder.open(data: [u8]) -> Decoder fails { Error } {
+    let kind = identify(data)?
+    match kind {
+        .Wav => {
+            let wav = try { baudio.Wav.parse(data)? } catch { e => fail .Wav(e) }
+            Decoder { kind, format: wav.format(), frames: .Some(wav.frames()), wave: .Some(wav) }
+        },
+        .Flac => {
+            let flac = try { baudio.flac.Decoder.open(data)? } catch { e => fail .Flac(e) }
+            let info = flac.info()
+            let frames: Option<u64> = if info.frames == 0 { .None } else { .Some(info.frames) }
+            Decoder { kind, format: info.format, frames, flac: [move flac] }
+        },
+        .Mp3 => {
+            let mp3 = try { baudio.mp3.Decoder.new(data)? } catch { e => fail .Mp3(e) }
+            let info = mp3.info()
+            Decoder { kind, format: info.format, frames: .Some(info.frames), mp3: [move mp3] }
+        },
+        .Vorbis => {
+            let vorbis = try { baudio.vorbis.Decoder.open(data)? } catch { e => fail .Vorbis(e) }
+            let format = vorbis.format()
+            let frames = vorbis.frames()
+            Decoder { kind, format, frames: .Some(frames), vorbis: [move vorbis] }
+        }
+    }
+}
+
+pub fn Decoder.codec(d: Decoder) -> Codec { d.kind }
+
+pub fn Decoder.format(d: Decoder) -> baudio.Format { d.format }
+
+/// The declared duration. Native FLAC may have no sample count.
+pub fn Decoder.frames(d: Decoder) -> Option<u64> { d.frames }
+
+pub fn Decoder.position(d: Decoder) -> u64 { d.position }
+
+pub fn Decoder.is_finished(d: Decoder) -> bool { d.finished }
+
+/// Decode complete frames. Output beyond the returned count remains untouched.
+/// A payload error invalidates the reader. A partial output frame can be retried.
+pub fn Decoder.read_into(mut d: Decoder, mut output: [f32]) -> u64 fails { Error } {
+    if d.failed { fail .Failed }
+    let channels = d.format.channels
+    if output.len() % channels != 0 { fail .PartialFrame }
+    if d.finished || output.len() == 0 { return 0 }
+    d.failed = true
+    let count = match d.kind {
+        .Wav => {
+            let .Some(wav) = d.wave else { fail .Failed }
+            try { wav.read_into(d.position, mut output)? } catch { e => fail .Wav(e) }
+        },
+        .Flac => try { d.flac[0].read_into(mut output)? } catch { e => fail .Flac(e) },
+        .Mp3 => try { d.mp3[0].read_into(mut output)? } catch { e => fail .Mp3(e) },
+        .Vorbis => try { d.vorbis[0].read_into(mut output)? } catch { e => fail .Vorbis(e) }
+    }
+    d.failed = false
+    d.position += count
+    d.finished = count < output.len() / channels || d.frames == .Some(d.position)
+    count
+}
+
+/// Decode only what the mixer stream can accept, then mark the last block as final.
+/// Use this helper off the audio thread, with exclusive access to both reader and mixer.
+pub fn Decoder.refill(mut d: Decoder, mut mixer: baudio.Mixer, id: baudio.StreamId, mut scratch: [f32])
+    -> u64 fails { Error, baudio.Error } {
+    let info = mixer.stream_info(id)?
+    if d.format != info.format { fail .FormatMismatch }
+    let channels = d.format.channels
+    if scratch.len() % channels != 0 { fail Error.PartialFrame }
+    if d.finished { return 0 }
+    if info.ended { fail .StreamEnded }
+    let space = std.num.min(info.free(), scratch.len() / channels)
+    if space == 0 { return 0 }
+    let n = d.read_into(mut scratch[..space * channels])?
+    let accepted = mixer.write_stream(id, scratch[..n * channels])?
+    if d.finished { mixer.finish_stream(id)? }
+    accepted
+}

@@ -34,6 +34,28 @@ Run [the offline example](examples/offline/main.blood) with `blood run offline.m
 It prints six stereo frames without opening a device. See [the mixer guide](docs/mixer.md)
 for lifetimes, routing, units and the callback contract.
 
+## Use in a Blood project
+
+For another workspace, put this dependency in the application's `package.blood`, run
+`blood pkg lock` and keep `package.lock` with the project. This tracks the experimental
+main branch at the revision resolved by the lock file. You can also specify a full commit
+with `rev` in place of `branch`.
+
+```blood
+Dep {
+    name: "baudio"
+    source: .Git {
+        url: "https://github.com/Joseluk/baudio.git"
+        branch: "main"
+        path: "pkg/baudio"
+    }
+}
+```
+
+In this repository's workspace the equivalent is `Dep { name: "baudio" }`.
+The mixer, WAV reader and resampler need no system audio libraries. Add other packages only
+when using their features. The [examples](examples) show the dependency and capability grants.
+
 ## Status
 
 Experimental. The public API can change.
@@ -51,6 +73,7 @@ Experimental. The public API can change.
   Run `blood run wav_example.main` for the encode, decode and mix path.
 - Optional [FLAC](docs/flac.md), [MP3](docs/mp3.md) and [Ogg Vorbis](docs/vorbis.md)
   packages decode whole clips or blocks from borrowed memory. Each guide lists supported profiles.
+  [`baudio.files`](docs/files.md) selects the decoder and refills a mixer stream.
 - The [device queue and WASAPI adapter](docs/devices.md), [ALSA and PulseAudio](docs/linux.md)
   and [Core Audio](docs/coreaudio.md) are optional. Device code stays outside the mixer.
   The macOS playback path still needs a native device test.

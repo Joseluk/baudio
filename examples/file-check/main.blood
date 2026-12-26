@@ -1,0 +1,36 @@
+/// Drive an encoded stream and its resident clip through separate, identical mixes.
+namespace file_check
+
+pub fn main() needs { std.sys.Stdio }
+    fails { std.sys.IoError, baudio.Error, baudio.files.Error } {
+    let bytes = std.sys.Stdio.read_all_bytes(16777216)?
+    let decoder = baudio.files.Decoder.open(bytes.view_of())?
+    let clip = baudio.files.decode(bytes.view_of(), 67108864)?
+    let frames = clip.frames()
+    let format = decoder.format()
+    assert clip.format() == format
+    let live = baudio.Mixer.new(format, 1)?
+    let reference = baudio.Mixer.new(format, 1)?
+    let source = reference.add(move clip)?
+    let stream = live.add_stream(format, 311)?
+    let options = baudio.Options { pan: 0.125, volume: 0.625, delay: 11,
+                                   fade: .{ start: 0.25, frames: 137 } }
+    let a = live.play_stream(stream, options)?
+    let b = reference.play(source, options)?
+    let staging = Vec.filled(311 * format.channels, 0.0f32)
+    let pcm = staging.view_of_mut()
+    let left = Vec.filled(127 * format.channels, 0.0f32)
+    let right = Vec.filled(127 * format.channels, 0.0f32)
+    let actual = left.view_of_mut()
+    let expected = right.view_of_mut()
+    for _ in 0..(frames + 137) / 127 {
+        let _ = decoder.refill(mut live, stream, mut pcm)?
+        live.render(mut actual)?
+        reference.render(mut expected)?
+        for i in 0..actual.len() { assert actual[i].to_bits() == expected[i].to_bits() }
+        assert live.is_active(a) == reference.is_active(b)
+    }
+    assert decoder.is_finished() && !live.is_active(a) && decoder.position() == frames
+    assert live.stream_info(stream)?.underrun_frames == 0
+    std.sys.Stdio.write_out("${decoder.codec()} $frames ${format.channels} ${format.sample_rate}\n")?
+}

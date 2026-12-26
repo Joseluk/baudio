@@ -1,0 +1,84 @@
+namespace baudio.files
+
+test "signature detection selects a parser and preserves its typed failures" {
+    assert identify("RIFF")? == .Wav
+    assert identify("fLaC")? == .Flac
+    assert identify("ID3")? == .Mp3
+    assert identify([255, 251, 144, 192])? == .Mp3
+    assert identify("OggS")? == .Vorbis
+    assert (try identify("data")) is .Err(.UnknownFormat)
+    assert (try decode([], 128)) is .Err(.UnknownFormat)
+    assert (try decode("RIFF", 128)) is .Err(.Wav(.Truncated))
+    assert (try decode("ID3", 128)) is .Err(.Mp3(.Truncated))
+    assert (try decode("fLaC", 128)) is .Err(.Flac(.Truncated))
+    assert (try decode("OggS", 128)) is .Err(.Vorbis(.Truncated))
+    for prefix in ["RIFF", "ID3", "fLaC", "OggS"] {
+        assert (try Decoder.open(prefix)) is .Err(_)
+    }
+}
+
+test "partial reads preserve tails and a payload failure invalidates further reads" {
+    let source = baudio.Clip.new(.{}, [1.0, -0.5, 0.25, 0.0])?
+    let data = baudio.encode_wav(source, .F32)?
+    assert (try decode(data, 15)) is .Err(.Wav(.TooLarge))
+    let clip = decode(data, 16)?
+    assert clip.frames() == 2 && clip.samples()[2] == 0.25
+    let d = Decoder.open(data)?
+    assert d.codec() == .Wav && d.format() == baudio.Format {}
+    assert d.frames() == .Some(2) && d.position() == 0 && !d.is_finished()
+    let dst: [f32; 6] = [9.0, 9.0, 9.0, 9.0, 9.0, 9.0]
+    assert (try d.read_into(mut dst[..3])) is .Err(.PartialFrame)
+    assert d.read_into(mut dst[..0])? == 0 && d.position() == 0
+    assert d.read_into(mut dst)? == 2 && d.position() == 2 && d.is_finished()
+    assert d.read_into(mut dst)? == 0 && dst[4] == 9.0 && dst[5] == 9.0
+    data.put_u32_le(58, 0x7f800000)
+    let invalid = Decoder.open(data)?
+    assert (try invalid.read_into(mut dst)) is .Err(.Wav(.InvalidSample))
+    assert (try invalid.read_into(mut dst)) is .Err(.Failed)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn submit(mut d: Decoder, mut mixer: baudio.Mixer, stream: baudio.StreamId, mut buffer: [f32])
+    -> u64 fails { Error, baudio.Error } {
+    d.refill(mut mixer, stream, mut buffer)?
+}
+
+test "a full stream holds the decoder cursor until space becomes available" {
+    let source = baudio.Clip.new(.{ channels: 1 }, [1.0, 0.0, -0.5, 0.0, 0.25])?
+    let bytes = baudio.encode_wav(source, .F32)?
+    let d = Decoder.open(bytes)?
+    let mixer = baudio.Mixer.new(.{}, 1)?
+    let id = mixer.add_stream(d.format(), 3)?
+    let v = mixer.play_stream(id, .{})?
+    let staging: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    assert submit(mut d, mut mixer, id, mut staging)? == 3
+    assert submit(mut d, mut mixer, id, mut staging)? == 0
+    assert d.position() == 3 && !d.is_finished()
+    let out: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    mixer.render(mut out[..4])?
+    assert out[0] == 1.0 && out[3] == 0.0
+    assert submit(mut d, mut mixer, id, mut staging)? == 2
+    assert d.is_finished() && d.position() == 5 && mixer.stream_info(id)?.ended
+    mixer.render(mut out)?
+    assert out[0] == -0.5 && out[5] == 0.25 && !mixer.is_active(v)
+    assert submit(mut d, mut mixer, id, mut staging)? == 0
+}
+
+test "read a minimal MPEG frame and reject an incompatible destination before decoding" {
+    let frame = Vec.filled(417, 0u8)
+    frame[0] = 255
+    frame[1] = 251
+    frame[2] = 144
+    frame[3] = 192
+    let d = Decoder.open(frame)?
+    let mixer = baudio.Mixer.new(.{}, 1)?
+    let bad = mixer.add_stream(.{}, 16)?
+    let temp: [f32; 2] = [1.0, 1.0]
+    let mismatch = try { let _ = d.refill(mut mixer, bad, mut temp)?; false }
+        catch { Error.FormatMismatch => true, _ => ? }
+    assert mismatch && d.position() == 0 && d.codec() == .Mp3
+    let id = mixer.add_stream(d.format(), 16)?
+    assert d.refill(mut mixer, id, mut temp)? == 2 && d.position() == 2
+    assert temp[0] == 0.0 && temp[1] == 0.0
+    assert decode(frame, 4608)?.frames() == 1152
+}

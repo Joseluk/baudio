@@ -1,0 +1,12 @@
+/// Optional unified access to all four decoders. No host capabilities or system codecs.
+Package {
+    name: "baudio.files"
+    src: "."
+    deps: [
+        Dep { name: "baudio" }
+        Dep { name: "baudio.flac" }
+        Dep { name: "baudio.mp3" }
+        Dep { name: "baudio.vorbis" }
+    ]
+    caps: []
+}

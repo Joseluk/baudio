@@ -52,6 +52,12 @@ jobs:
           python3 tools/compare_vorbis.py --candidate target/vorbis-check
           clang tools/reference/vorbis.c -lvorbisfile -o target/vorbis-reference
           python3 tools/compare_vorbis.py --candidate target/vorbis-check --vorbisfile target/vorbis-reference
+      - name: Compare streamed and resident playback on Linux and WASI
+        run: |
+          blood build file_check.main --release -o target/file-check
+          python3 tools/check_files.py --candidate target/file-check
+          blood build file_check.main --target wasm32-wasip1 --release -o target/file-check.wasm
+          python3 tools/check_files.py --candidate target/file-check.wasm
       - name: Exercise PulseAudio on an isolated null sink
         run: |
           blood build linux_output.main --release -o target/linux-output
