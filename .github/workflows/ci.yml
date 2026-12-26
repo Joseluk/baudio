@@ -27,7 +27,7 @@ jobs:
       - name: Install Linux adapter dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev libpulse-dev pulseaudio
+          sudo apt-get install -y --no-install-recommends clang lld libasound2-dev libpulse-dev pulseaudio
       - run: blood check
       - run: blood lint
       - run: blood test --release
@@ -41,6 +41,12 @@ jobs:
         run: |
           blood build linux_output.main --release -o target/linux-output
           sh examples/linux-output/null-test.sh target/linux-output
+      - name: Exercise the native and WebAssembly host APIs
+        run: |
+          blood build baudio.bridge --release --emit cdylib --emit-header target/baudio.h -o target/baudio.so
+          python3 tools/test_bridge.py target/baudio.so
+          blood build baudio.bridge --target wasm32-unknown-unknown --emit cdylib --release -o target/baudio.wasm
+          node tools/test_web.mjs target/baudio.wasm
 
   windows:
     name: test on Windows
@@ -57,3 +63,8 @@ jobs:
         run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
       - run: blood check
       - run: blood test
+      - name: Exercise the Windows host API
+        run: |
+          mkdir -p target
+          blood build baudio.bridge --release --emit cdylib --emit-header target/baudio.h -o target/baudio.dll
+          python tools/test_bridge.py target/baudio.dll

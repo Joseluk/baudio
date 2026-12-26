@@ -1,0 +1,122 @@
+/// Each opaque handle belongs to the creating thread or the owning WebAssembly instance.
+/// Clip IDs are one-based. Voice slots are host-selected, zero-based and reusable after stop.
+namespace baudio.bridge
+
+priv struct Session {
+    priv mixer: baudio.Mixer
+    priv clips: Vec<baudio.ClipId>
+    priv voices: Vec<Option<baudio.VoiceId>>
+}
+
+priv fn flag(ok: bool) -> u32 { if ok { 1 } else { 0 } }
+
+@export("baudio_open")
+pub fn open(channels: u32, rate: u32, capacity: u32) -> u64 {
+    let format = baudio.Format { channels: channels.to_u64(), sample_rate: rate }
+    let .Ok(mixer) = try baudio.Mixer.new(format, capacity.to_u64()) else { return 0 }
+    let session = Session { mixer: move mixer, clips: [], voices: Vec.filled(capacity.to_u64(), .None) }
+    match std.hot.try_box_new(move session) {
+        .Ok(handle) => handle,
+        .Err(_) => 0
+    }
+}
+
+@export("baudio_close")
+pub fn close(handle: u64) -> u32 { flag(std.hot.try_box_drop<Session>(handle)) }
+
+priv fn load(mut session: Session, move clip: baudio.Clip) -> u32 {
+    if session.clips.len() >= 65536 { return 0 }
+    let .Ok(id) = try session.mixer.add(move clip) else { return 0 }
+    session.clips.push(id)
+    session.clips.len().to_u32()
+}
+
+/// Copy from host memory once during setup. Subsequent play calls only borrow the clip.
+@export("baudio_add_f32")
+pub fn add_f32(handle: u64, channels: u32, rate: u32, samples: [f32]) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        let format = baudio.Format { channels: channels.to_u64(), sample_rate: rate }
+        let .Ok(clip) = try baudio.Clip.new(format, samples.to_vec()) else { return 0 }
+        load(mut session, move clip)
+    } ?? 0
+}
+
+@export("baudio_add_wav")
+pub fn add_wav(handle: u64, bytes: [u8], max_bytes: u32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        let .Ok(wav) = try baudio.Wav.parse(bytes) else { return 0 }
+        let .Ok(clip) = try wav.decode(max_bytes.to_u64()) else { return 0 }
+        load(mut session, move clip)
+    } ?? 0
+}
+
+priv fn active(session: Session, slot: u32) -> Option<baudio.VoiceId> {
+    if slot.to_u64() >= session.voices.len() { return .None }
+    let .Some(id) = session.voices[slot.to_u64()] else { return .None }
+    if session.mixer.is_active(id) { .Some(id) } else { .None }
+}
+
+@export("baudio_play")
+pub fn play(handle: u64, slot: u32, clip: u32, volume: f32, pan: f32, pitch: f32,
+            looping: u32, delay: u32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        if slot.to_u64() >= session.voices.len() || active(session, slot).is_some() ||
+           clip == 0 || clip.to_u64() > session.clips.len() || looping > 1 { return 0 }
+        let id = session.clips[clip.to_u64() - 1]
+        let options = baudio.Options { volume, pan, pitch, looping: looping == 1, delay: delay.to_u64() }
+        let .Ok(voice) = try session.mixer.play(id, options) else { return 0 }
+        session.voices[slot.to_u64()] = .Some(voice)
+        1
+    } ?? 0
+}
+
+@export("baudio_active")
+pub fn is_active(handle: u64, slot: u32) -> u32 {
+    std.hot.try_with_box<Session, u32>(handle) { session => flag(active(session, slot).is_some()) } ?? 0
+}
+
+@export("baudio_stop")
+pub fn stop(handle: u64, slot: u32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        let .Some(id) = active(session, slot) else { return 0 }
+        flag((try session.mixer.stop(id)) is .Ok(_))
+    } ?? 0
+}
+
+@export("baudio_fade")
+pub fn fade(handle: u64, slot: u32, end: f32, frames: u32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        let .Some(id) = active(session, slot) else { return 0 }
+        flag((try session.mixer.fade_to(id, end, frames)) is .Ok(_))
+    } ?? 0
+}
+
+@export("baudio_place")
+pub fn place(handle: u64, slot: u32, x: f32, y: f32, z: f32, frames: u32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        let .Some(id) = active(session, slot) else { return 0 }
+        flag((try session.mixer.place(id, .{ position: .{ x, y, z } }, frames)) is .Ok(_))
+    } ?? 0
+}
+
+@export("baudio_listener")
+pub fn listener(handle: u64, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, frames: u32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        let ear = baudio.Listener { position: .{ x, y, z }, forward: .{ x: dx, y: dy, z: dz } }
+        flag((try session.mixer.set_listener(move ear, frames)) is .Ok(_))
+    } ?? 0
+}
+
+/// The output span counts interleaved floats. An invalid handle or length yields silence.
+@export("baudio_render")
+pub fn render(handle: u64, mut output: [f32]) -> u32 {
+    let .Claimed(pair) = std.hot.try_box_lease(handle, std.hot.box_key<Session>()) else {
+        std.slice.fill(mut output, 0.0)
+        return 0
+    }
+    let (lease, session) = move pair
+    let ok = (try session.mixer.render(mut output)) is .Ok(_)
+    std.hot.box_restore(move lease, move session)
+    if !ok { std.slice.fill(mut output, 0.0) }
+    flag(ok)
+}

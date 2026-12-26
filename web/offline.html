@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>baudio offline worklet check</title>
+<h1>baudio offline worklet check</h1>
+<p id="result">Rendering two impulses in an OfflineAudioContext…</p>
+<script type="module">
+const result = document.getElementById("result");
+try {
+    const context = new OfflineAudioContext(2, 513, 48000);
+    const module = await WebAssembly.compileStreaming(fetch("baudio.wasm"));
+    await context.audioWorklet.addModule("baudio-worklet.mjs");
+    const node = new AudioWorkletNode(context, "baudio", {
+        numberOfInputs: 0,
+        numberOfOutputs: 1,
+        outputChannelCount: [2],
+        processorOptions: {
+            module,
+            voices: 2,
+            clips: [{ samples: Float32Array.of(1, 0, -0.5), channels: 1, rate: 48000 }],
+            initial: [
+                { op: "play", slot: 0, clip: 1, volume: 0.5, pan: -1, delay: 127 },
+                { op: "play", slot: 1, clip: 1, pan: 1, delay: 510 },
+            ],
+        },
+    });
+    const error = new Promise((_, reject) => {
+        node.onprocessorerror = () => reject(new Error("Worklet processor error"));
+        node.port.onmessage = event => reject(new Error(JSON.stringify(event.data)));
+    });
+    node.connect(context.destination);
+    const rendered = await Promise.race([context.startRendering(), error]);
+    node.port.postMessage({ op: "close" });
+    node.disconnect();
+    for (let channel = 0; channel < 2; ++channel) {
+        const output = rendered.getChannelData(channel);
+        const start = channel ? 510 : 127;
+        const level = channel ? 1 : 0.5;
+        for (let i = 0; i < output.length; ++i) {
+            const expected = i === start ? level : i === start + 2 ? -level / 2 : 0;
+            if (output[i] !== expected) {
+                throw new Error(`Channel ${channel}, frame ${i} expected ${expected}, got ${output[i]}`);
+            }
+        }
+    }
+    result.textContent = "PASS — 513 stereo frames matched exactly. No audio device was opened.";
+} catch (error) {
+    result.textContent = "FAIL — " + error.message;
+    console.error(error);
+}
+</script>
+</html>

@@ -1,0 +1,38 @@
+namespace baudio.bridge
+
+test "host slots are checked, reusable and isolated from an expired session" {
+    let a = open(2, 48000, 1)
+    assert a != 0
+    assert add_f32(a, 1, 48000, [1.0, -0.5]) == 1
+    assert play(a, 0, 1, 1.0, 0.0, 1.0, 0, 0) == 1
+    assert play(a, 0, 1, 1.0, 0.0, 1.0, 0, 0) == 0
+    assert is_active(a, 0) == 1
+    let dst: [f32; 4] = [8.0, 8.0, 8.0, 8.0]
+    assert render(a, mut dst[..3]) == 0 && dst[0] == 0.0 && dst[3] == 8.0
+    assert render(a, mut dst) == 1 && dst[0] == 1.0 && dst[3] == -0.5
+    assert is_active(a, 0) == 0
+    assert play(a, 0, 1, 1.0, 0.0, 1.0, 0, 0) == 1
+    assert close(a) == 1
+    let b = open(1, 22050, 1)
+    assert b != 0 && b != a
+    assert close(a) == 0 && render(a, mut dst) == 0
+    assert dst[0] == 0.0 && dst[3] == 0.0
+    assert close(b) == 1
+}
+
+test "rendering through a warm host handle has no heap allocations or buffer copies" {
+    let handle = open(2, 48000, 4)
+    assert handle != 0
+    assert add_f32(handle, 1, 44100, [0.125, -0.75, 0.5]) == 1
+    assert play(handle, 2, 1, 0.25, 0.0, 1.0, 1, 0) == 1
+    assert place(handle, 2, 1.0, 0.0, 0.5, 0) == 1
+    let buf = Vec.filled(256, 0.0f32)
+    let out = buf.view_of_mut()
+    assert render(handle, mut out) == 1
+    let before = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    for _ in 0..64 { assert render(handle, mut out) == 1 }
+    assert std.perf.heap_allocs() == before && std.perf.buffer_copies() == copies
+    assert stop(handle, 2) == 1 && stop(handle, 2) == 0
+    assert close(handle) == 1
+}

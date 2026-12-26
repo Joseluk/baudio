@@ -1,0 +1,8 @@
+/// A small, optional host ABI for freestanding WebAssembly and native embeddings.
+Package {
+    name: "baudio.bridge"
+    src: "."
+    deps: [Dep { name: "baudio" }]
+    caps: []
+    ffi: Ffi { symbols: ["baudio_*"] }
+}

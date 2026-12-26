@@ -49,6 +49,8 @@ Experimental. The public API can change.
   Run `blood run wav_example.main` for the encode, decode and mix path.
 - The [device queue and WASAPI adapter](docs/devices.md) and [ALSA and PulseAudio](docs/linux.md)
   are optional. Device code stays outside the mixer.
+- The [host bridge](docs/web.md) exports a native shared library or a standalone WebAssembly
+  module with a stereo AudioWorklet processor.
 
 ## Check the samples
 
