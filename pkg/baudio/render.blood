@@ -35,6 +35,11 @@ priv fn render_voice(mut voice: Voice, clip: Clip, format: Format, mut output: [
         advance_silent(mut voice, frames - skip, length, period)
         return
     }
+    if channels == 2 && voice.step == period && voice.fraction == 0 &&
+       voice.fader.frame == voice.fader.curve.frames && voice.space.frame == voice.space.frames {
+        aligned_stereo(mut voice, clip, mut output, base + skip * 2, frames - skip)
+        return
+    }
     let samples = clip.samples()
     let whole = voice.step / period
     let fraction = voice.step % period
