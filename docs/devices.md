@@ -24,6 +24,9 @@ The queue and mixer are single-owner objects. The host must serialize access. A 
 thread applies commands between blocks, renders the next block and submits it. Keep disk I/O,
 decoder setup, buffer growth and blocking system calls out of real-time callbacks.
 
+On Linux, see [ALSA and PulseAudio](linux.md) for the corresponding push APIs, dependencies
+and null-device checks.
+
 ## Windows shared playback
 
 `baudio.device.wasapi` calls the Windows COM interfaces from Blood. The adapter opens the

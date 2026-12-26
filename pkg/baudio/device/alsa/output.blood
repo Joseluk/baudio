@@ -4,10 +4,10 @@ namespace baudio.device.alsa
 // snd_pcm_open writes a pointer through its first argument. Only promote it to a
 // handle after both the return code and the 64-bit Linux pointer have been checked.
 @repr(C) @derive(Copy)
-struct Slot { pcm: u64 }
+priv struct Slot { priv pcm: u64 }
 
 @repr(transparent) @derive(Copy)
-struct Handle { priv raw: u64 }
+priv struct Handle { priv raw: u64 }
 
 pub extern service Pcm {
     @target(os: "linux")

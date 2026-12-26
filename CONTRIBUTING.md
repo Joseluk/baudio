@@ -15,7 +15,10 @@ For signal processing changes, run the [sample comparison](README.md#check-the-s
 and extend both drivers when the reference offers a matching operation. Keep fixtures synthetic
 and deterministic. Test different block boundaries and malformed input.
 
-On Linux, Blood links with Clang 16 or later: `sudo apt install clang lld` on Debian and Ubuntu. On Windows it needs
+On Linux, Blood links with Clang 16 or later. For the whole workspace on Debian or Ubuntu, run
+`sudo apt install clang lld libasound2-dev libpulse-dev`. Only the separate
+[PulseAudio smoke test](docs/linux.md#test-without-speakers) needs the `pulseaudio` executable.
+On Windows Blood needs
 Clang and the Visual Studio Build Tools, as [its guide](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it) says.
 
 ## Follow miniaudio

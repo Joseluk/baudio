@@ -2,29 +2,29 @@
 namespace baudio.device.pulse
 
 @repr(C) @derive(Copy)
-struct SampleSpec {
-    sample: i32
-    rate: u32
-    channels: u8
+priv struct SampleSpec {
+    priv sample: i32
+    priv rate: u32
+    priv channels: u8
 }
 
 @repr(C) @derive(Copy)
-struct BufferAttr {
-    maxlength: u32 = std.u32.MAX
-    tlength: u32
-    prebuf: u32 = std.u32.MAX
-    minreq: u32 = std.u32.MAX
-    fragsize: u32 = std.u32.MAX
+priv struct BufferAttr {
+    priv maxlength: u32 = std.u32.MAX
+    priv tlength: u32
+    priv prebuf: u32 = std.u32.MAX
+    priv minreq: u32 = std.u32.MAX
+    priv fragsize: u32 = std.u32.MAX
 }
 
 @repr(transparent) @derive(Copy)
-struct Mainloop { priv raw: u64 }
+priv struct Mainloop { priv raw: u64 }
 
 @repr(transparent) @derive(Copy)
-struct Context { priv raw: u64 }
+priv struct Context { priv raw: u64 }
 
 @repr(transparent) @derive(Copy)
-struct Stream { priv raw: u64 }
+priv struct Stream { priv raw: u64 }
 
 pub extern service Pulse {
     @target(os: "linux")

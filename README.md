@@ -47,8 +47,8 @@ Experimental. The public API can change.
 - [PCM and WAV](docs/wav.md) handle U8, S16, S24, S32 and float32 in memory, as a whole
   clip or in caller-sized blocks.
   Run `blood run wav_example.main` for the encode, decode and mix path.
-- An optional [device queue and WASAPI adapter](docs/devices.md) handle partial writes
-  and silent underruns without any host dependency in the mixer.
+- The [device queue and WASAPI adapter](docs/devices.md) and [ALSA and PulseAudio](docs/linux.md)
+  are optional. Device code stays outside the mixer.
 
 ## Check the samples
 
@@ -65,6 +65,7 @@ blood build samples.main --release -o target/samples
 python tools/compare.py --candidate target/samples
 ```
 
+See [build prerequisites](CONTRIBUTING.md#build-and-test) for Linux device packages.
 Use `target/samples.exe` in both commands on Windows. The last step needs Python 3 and Clang.
 It downloads and verifies the header, or accepts an offline copy via `--header path/to/miniaudio.h`.
 See [what is compared](docs/mixer.md#comparison).
