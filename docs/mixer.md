@@ -23,6 +23,18 @@ in the host. Adding or removing clips, preparing buses, decoding whole files and
 belong outside the audio callback. The renderer never grows the pool or frees a clip. Tests put zero
 heap allocation and zero buffer copy budgets around calls using preallocated slices.
 
+## Large voice pools
+
+The pool tracks occupied slots with one bit per voice. Rendering skips vacant slots and retains a
+stable ascending sum order as voices finish. `active_count()` includes every pending, paused,
+playing or virtual voice. Use it to implement a host admission policy when the pool is full.
+
+For a voice outside the audible region, pass `virtualized: true` to `play` or call
+`mixer.set_virtual(id, true)`. The source clock, delay, fades, spatial smoothing, looping and
+end-of-clip behavior continue without reading or mixing PCM. Restore it with
+`mixer.set_virtual(id, false)` to resume at the correct fractional frame. The host chooses which
+voices to virtualize. This preserves application-specific priorities and avoids hidden voice stealing.
+
 ## Frames and channels
 
 - One frame has one sample per channel. A buffer of 512 samples at 48 kHz stereo lasts 256 frames.

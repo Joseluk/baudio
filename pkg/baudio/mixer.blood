@@ -28,6 +28,7 @@ pub struct Options {
     pub fade: Fade = .{}
     pub pitch: f32 = 1.0
     pub looping: bool = false
+    pub virtualized: bool = false
     pub delay: u64 = 0
     pub bus: BusId = .{ index: 0 }
 }
@@ -36,6 +37,7 @@ priv struct Voice {
     priv generation: u64 = 0
     priv active: bool = false
     priv paused: bool = false
+    priv virtualized: bool = false
     priv source: u64 = 0
     priv bus: u64 = 0
     priv frame: u64 = 0
@@ -55,6 +57,7 @@ pub struct Mixer {
     priv format: Format
     priv sources: Vec<Source>
     priv voices: Vec<Voice>
+    priv active: Active
     priv buses: Vec<Bus>
     priv scratch: Vec<f32>
     priv listener: Listener = .{}
@@ -66,6 +69,7 @@ pub fn Mixer.new(format: Format, max_voices: u64) -> Mixer fails { Error } {
     if max_voices == 0 || max_voices > 65536 { fail .InvalidCapacity }
     Mixer {
         format, sources: [], voices: Vec.filled(max_voices, Voice {}),
+        active: Active { words: Vec.filled((max_voices + 63) / 64, 0u64) },
         buses: [Bus {}], scratch: []
     }
 }
@@ -121,18 +125,14 @@ pub fn Mixer.play(mut mixer: Mixer, id: ClipId, options: Options) -> VoiceId fai
     let pan = panner(options.pan, options.mode)?
     check_pitch(options.pitch)?
     let step = source_step(clip.format.sample_rate, options.pitch, 1.0)
-    for i in 0..mixer.voices.len() {
-        if !mixer.voices[i].active {
-            let generation = mixer.voices[i].generation.wrapping_add(1)
-            mixer.voices[i] = Voice {
-                source, generation, step, pan, bus, active: true, pitch: options.pitch,
-                volume: options.volume, fader: Fader { curve: options.fade },
-                looping: options.looping, delay: options.delay
-            }
-            return VoiceId { index: i, generation }
-        }
+    let index = reserve_slot(mut mixer.active, mixer.voices.len())?
+    let generation = mixer.voices[index].generation.wrapping_add(1)
+    mixer.voices[index] = Voice {
+        source, generation, step, pan, bus, active: true, pitch: options.pitch,
+        volume: options.volume, fader: Fader { curve: options.fade },
+        looping: options.looping, delay: options.delay, virtualized: options.virtualized
     }
-    fail .VoiceLimit
+    VoiceId { index, generation }
 }
 
 /// Includes paused and delayed voices until they stop or reach the end of their clip.
@@ -149,6 +149,7 @@ priv fn voice_index(mixer: Mixer, id: VoiceId) -> u64 fails { Error } {
 pub fn Mixer.stop(mut mixer: Mixer, id: VoiceId) fails { Error } {
     let i = voice_index(mixer, id)?
     mixer.voices[i].active = false
+    free_slot(mut mixer.active, i)
 }
 
 pub fn Mixer.set_paused(mut mixer: Mixer, id: VoiceId, paused: bool) fails { Error } {

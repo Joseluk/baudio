@@ -1,0 +1,86 @@
+namespace baudio
+
+test "voice slots reuse the lowest free index across word boundaries and short final words" {
+    for capacity in [1u64, 63, 64, 65, 127, 128, 129, 513] {
+        let mix = Mixer.new(.{ channels: 1 }, capacity)?
+        let clip = add_mono(mut mix, [1.0, -0.5])?
+        let ids = Vec.with_capacity<VoiceId>(capacity)
+        for i in 0..capacity {
+            let voice = mix.play(clip, .{ looping: i % 2 == 0 })?
+            assert voice.index == i
+            ids.push(voice)
+        }
+        assert mix.active_count() == capacity
+        assert (try mix.play(clip, .{})) is .Err(.VoiceLimit)
+        assert block(mut mix, 2)? == [capacity.to_f32(), -0.5 * capacity.to_f32()]
+        assert mix.active_count() == (capacity + 1) / 2
+        for i in 0..capacity {
+            if i % 2 == 0 {
+                mix.stop(ids[i])?
+            } else {
+                assert !mix.is_active(ids[i])
+            }
+        }
+        assert mix.active_count() == 0
+        assert block(mut mix, 2)? == [0.0, 0.0]
+        for i in 0..capacity {
+            let v = mix.play(clip, .{})?
+            assert v.index == i && v != ids[i]
+        }
+    }
+}
+
+test "virtual voices consume no samples yet keep fractional, delay, fade and position state" {
+    let a = layered()?
+    let b = layered()?
+    let first = VoiceId { index: 0, generation: 1 }
+    let second = VoiceId { index: 1, generation: 1 }
+    let third = VoiceId { index: 2, generation: 1 }
+    for id in [first, second, third] {
+        a.set_virtual(id, true)?
+        assert a.is_virtual(id)?
+    }
+    for n in [1u64, 13, 47, 29] {
+        let _ = block(mut b, n)?
+        let silent = block(mut a, n)?
+        for x in silent { assert x == 0.0 }
+    }
+    assert !a.is_active(third) && !b.is_active(third)
+    for id in [first, second] {
+        a.set_virtual(id, false)?
+        assert !a.is_virtual(id)? && a.position(id)? == b.position(id)?
+    }
+    assert block(mut a, 555)? == block(mut b, 555)?
+}
+
+test "virtual movement and mute advance ramps and never consume paused time" {
+    let mix = Mixer.new(.{}, 1)?
+    let id = add_mono(mut mix, [1.0, -0.5, 0.125])?
+    let voice = mix.play(id, .{ virtualized: true, delay: 2, looping: true, pitch: 0.5 })?
+    mix.place(voice, .{ position: .{ x: 1.0 }, min_channel_gain: 0.0 }, 8)?
+    mix.fade_to(voice, 0.0, 8)?
+    assert block(mut mix, 4)? == Vec.filled(8, 0.0f32)
+    mix.set_paused(voice, true)?
+    let _ = block(mut mix, 23)?
+    mix.set_paused(voice, false)?
+    mix.set_virtual(voice, false)?
+    assert mix.position(voice)? == 1
+    // At frame 2 of both ramps the left factor and fade gain are 0.75.
+    assert block(mut mix, 1)? == [-0.28125, -0.375]
+    mix.set_volume(voice, 0.0)?
+    let _ = block(mut mix, 5)?
+    mix.set_volume(voice, 1.0)?
+    assert mix.position(voice)? == 1
+    assert block(mut mix, 1)? == [0.0, 0.0]
+}
+
+test "silent fixed-point clocks split safely at extreme rate ratios" {
+    let mixer = Mixer.new(.{ channels: 1, sample_rate: 1 }, 1)?
+    let id = mixer.add(Clip.new(.{ channels: 1, sample_rate: std.u32.MAX }, [1.0, 0.0, -0.5])?)?
+    let v = mixer.play(id, .{ looping: true, pitch: 256.0, virtualized: true })?
+    assert block(mut mixer, 173)? == Vec.filled(173, 0.0f32)
+    assert mixer.position(v)? == 0
+    mixer.set_looping(v, false)?
+    assert block(mut mixer, 21)? == Vec.filled(21, 0.0f32)
+    assert mixer.active_count() == 0
+}
