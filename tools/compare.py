@@ -52,7 +52,10 @@ def build_reference(directory, header, clang):
 
 
 def run(executable, source):
-    output = subprocess.check_output([executable], timeout=30)
+    command = [executable]
+    if executable.suffix == ".wasm":
+        command = ["node", TOOLS / "wasi.mjs", executable]
+    output = subprocess.check_output(command, timeout=30)
     lines = iter(output.splitlines())
     samples = {}
     for name, frames, channels in CASES:
@@ -97,7 +100,7 @@ def compare(reference, candidate):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--candidate", required=True, type=Path, help="Blood mixer executable")
+    parser.add_argument("--candidate", required=True, type=Path, help="native executable or WASI .wasm (Node 22+)")
     parser.add_argument("--header", type=Path, help="use a local copy of the pinned miniaudio.h")
     parser.add_argument("--clang", default="clang", help="path to Clang (default: clang on PATH)")
     args = parser.parse_args()

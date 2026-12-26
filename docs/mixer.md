@@ -76,3 +76,11 @@ printed as unsigned integers. Wrong labels, counts, non-finite numbers, process 
 absolute sample error over 10⁻⁶ fail the check. It reports the worst frame and channel starting
 from zero. These cases measure the selected DSP operations. Scheduling, bus routing, clip lifetimes
 and block partition invariants have separate Blood tests. No benchmark or timing is implied.
+
+To run the same check in WebAssembly, use a Clang build with the WebAssembly target,
+`wasm-ld` and Node 22 or later. This exercises the mixer through WASI with standard output only.
+
+```sh
+blood build samples.main --release --target wasm32-wasip1 -o target/samples.wasm
+python tools/compare.py --candidate target/samples.wasm
+```
