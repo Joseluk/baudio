@@ -1,0 +1,7 @@
+Package {
+    name: "vorbis-check"
+    src: "."
+    entry: "vorbis_check.main"
+    deps: [Dep { name: "baudio" }, Dep { name: "baudio.vorbis" }]
+    caps: [.Stdio]
+}

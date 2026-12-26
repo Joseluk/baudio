@@ -1,0 +1,10 @@
+/// Offline pipe for tools/compare_vorbis.py. Ogg in, float WAVE out.
+namespace vorbis_check
+
+pub fn main() needs { std.sys.Stdio }
+    fails { std.sys.IoError, baudio.vorbis.Error, baudio.WavError } {
+    let data = std.sys.Stdio.read_all_bytes(67108864)?
+    let clip = baudio.vorbis.decode(data.view_of(), 67108864)?
+    let bytes = baudio.encode_wav(clip, .F32)?
+    std.sys.Stdio.write_out(bytes.view_of())?
+}
