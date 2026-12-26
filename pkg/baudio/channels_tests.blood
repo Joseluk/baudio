@@ -1,0 +1,61 @@
+namespace baudio
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn map_samples(m: ChannelMatrix, mut output: [f32], input: [f32]) fails { Error } {
+    m.process(mut output, input)?
+}
+
+test "5.1 downmix keeps matching fronts and folds in center and side, without LFE" {
+    let matrix = ChannelMatrix.standard(6, 2)?
+    assert matrix.inputs() == 6 && matrix.outputs() == 2
+    assert matrix.weight(2, 0)? == 0.5 && matrix.weight(2, 1)? == 0.5
+    assert matrix.weight(3, 0)? == 0.0 && matrix.weight(3, 1)? == 0.0
+    assert matrix.weight(4, 0)? == 0.5 && matrix.weight(4, 1)? == 0.0
+    let out: [f32; 2] = [9.0, 9.0]
+    map_samples(matrix, mut out, [1.0, -0.5, 0.5, 1.0, 0.25, -0.25])?
+    assert out[0] == 1.375 && out[1] == -0.375
+}
+
+test "custom weights invert polarity and channel maps can reorder a stereo clip" {
+    let matrix = ChannelMatrix.from_speakers([.FrontLeft, .FrontRight], [.FrontRight, .FrontLeft])?
+    let clip = Clip.new(.{ sample_rate: 22050 }, [1.0, 0.25, -0.5, 0.125])?
+    let converted = matrix.convert(clip, 16)?
+    assert converted.format() == clip.format()
+    assert converted.samples().to_vec() == [0.25, 1.0, 0.125, -0.5]
+    assert (try matrix.convert(clip, 15)) is .Err(.InvalidCapacity)
+    let difference = ChannelMatrix.new(2, 1)?
+    difference.set_weight(0, 0, 1.0)?
+    difference.set_weight(1, 0, -1.0)?
+    let mono = difference.convert(clip, 8)?
+    assert mono.samples().to_vec() == [0.75, -0.625]
+    assert (try matrix.convert(mono, 16)) is .Err(.ChannelMismatch)
+}
+
+test "a matrix rejects unsupported layouts and malformed blocks before writing" {
+    assert (try ChannelMatrix.new(std.u64.MAX, 2)) is .Err(.InvalidLayout)
+    assert (try ChannelMatrix.standard(2, 0)) is .Err(.InvalidLayout)
+    assert (try ChannelMatrix.standard(9, 2)) is .Err(.InvalidLayout)
+    assert (try ChannelMatrix.from_speakers([.Mono, .Lfe], [.Mono])) is .Err(.InvalidLayout)
+    assert (try ChannelMatrix.from_speakers([.FrontLeft, .FrontLeft], [.Mono])) is .Err(.InvalidLayout)
+    let m = ChannelMatrix.standard(2, 1)?
+    assert (try m.weight(2, 0)) is .Err(.InvalidLayout)
+    assert (try m.set_weight(0, 1, 1.0)) is .Err(.InvalidLayout)
+    let nan = std.f32.from_bits(0x7fc00000)
+    assert (try m.set_weight(0, 0, nan)) is .Err(.InvalidGain)
+    let out: [f32; 2] = [1.0, -1.0]
+    assert (try m.process(mut out, [1.0, 0.5])) is .Err(.PartialFrame)
+    assert (try m.process(mut out, [1.0, 0.5, 0.25, nan])) is .Err(.InvalidSample)
+    assert out[0] == 1.0 && out[1] == -1.0
+}
+
+test "all standard diagonal layouts pass impulses through without crosstalk" {
+    for channels in 1u64..9 {
+        let m = ChannelMatrix.standard(channels, channels)?
+        for input in 0..channels {
+            for output in 0..channels {
+                let expected = if input == output { 1.0f32 } else { 0.0f32 }
+                assert m.weight(input, output)? == expected
+            }
+        }
+    }
+}

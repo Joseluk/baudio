@@ -209,6 +209,29 @@ static void movement(void)
     ma_spatializer_listener_uninit(&listener, NULL);
 }
 
+static void matrix(unsigned outputs)
+{
+    char name[16];
+    snprintf(name, sizeof name, "matrix%u", outputs);
+    for (unsigned inputs = 1; inputs <= 8; ++inputs) {
+        ma_channel from[8], to[8];
+        ma_channel_map_init_standard(ma_standard_channel_map_default, from, 8, inputs);
+        ma_channel_map_init_standard(ma_standard_channel_map_default, to, 8, outputs);
+        ma_channel_converter_config cfg = ma_channel_converter_config_init(
+            ma_format_f32, inputs, from, outputs, to, ma_channel_mix_mode_rectangular);
+        ma_channel_converter converter;
+        check(ma_channel_converter_init(&cfg, NULL, &converter));
+        float src[72] = {0}, dst[72] = {0};
+        for (unsigned i = 0; i < inputs; ++i) {
+            src[i * inputs + i] = 1;
+            src[inputs * inputs + i] = sample(11, (int)i);
+        }
+        check(ma_channel_converter_process_pcm_frames(&converter, dst, src, inputs + 1));
+        emit(name, dst, (int)((inputs + 1) * outputs));
+        ma_channel_converter_uninit(&converter, NULL);
+    }
+}
+
 static void resample(const char *name, ma_uint32 rate_in, ma_uint32 rate_out, int filter)
 {
     ma_linear_resampler r;
@@ -262,6 +285,7 @@ int main(void)
     positions();
     for (unsigned channels = 1; channels <= 8; ++channels) speakers(channels);
     movement();
+    for (unsigned outputs = 1; outputs <= 8; ++outputs) matrix(outputs);
     resample("upsample", 44100, 48000, 0);
     resample("downsample", 48000, 32000, 0);
     resample("filtered-up", 44100, 48000, 1);

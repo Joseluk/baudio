@@ -49,6 +49,33 @@ voices to virtualize. This preserves application-specific priorities and avoids 
   For example, two full-scale coincident impulses can sum to 2. Keep reasonable levels and clip or
   limit at the output boundary. `mix_into` adds equal-sized raw sample slices to existing output.
 
+## Channel conversion
+
+Use a `ChannelMatrix` to prepare a mismatched multichannel source explicitly. For example, to
+play a 5.1 clip through the default stereo mixer, run the conversion during setup.
+
+```blood
+let stereo = baudio.ChannelMatrix.standard(6, 2)?
+let converted = stereo.convert(surround_clip, 64 * 1024 * 1024)?
+let id = mixer.add(move converted)?
+```
+
+The limit applies to output payload bytes. Sample rate and frame count stay the same.
+For blocks, call `matrix.process(mut output, input)` with equal frame counts and separate
+buffers. It replaces the output without clipping or allocating.
+
+`standard` covers all input and output counts from one to eight. It uses miniaudio's
+rectangular conversion weights. Speaker order follows the [layout table](spatial.md#levels-and-rate)
+with one distinction. For conversion, a stereo pair is front left and front right. For spatial
+panning, it faces the sides. Matched speakers retain their signal. Unmatched speakers
+contribute by shared direction. For instance, 5.1 to stereo sends half the center to each
+front and half each side to the corresponding front, leaving LFE out. Mono input duplicates
+to all outputs and mono output averages all inputs.
+
+Use `from_speakers` to provide explicit input and output orders. For custom weights, start
+with `ChannelMatrix.new(inputs, outputs)` (all zeroes, 1–254 channels on either side) or a
+standard matrix. `set_weight(input_index, output_index, gain)` sets one signed coefficient.
+
 ## Time
 
 Delay and fade lengths count **output frames**, one clock tick per frame across all channels.
@@ -122,6 +149,8 @@ then four directions on each default map from mono through eight channels. They 
 of that interpolator. This isolates rate conversion and interpolation from anti-alias filtering.
 Two more cases compare the streaming converter at 44,100 → 48,000 and 48,000 → 16,000 Hz
 with miniaudio's default fourth-order filter and its original startup history.
+All 64 standard channel conversion pairs are also checked against `ma_channel_converter`.
+Each uses an impulse per input channel and a final frame of simultaneous signed samples.
 
 Five PCM cases compare the exact packed words from the Blood WAV writer with the result of
 `ma_pcm_convert`, then compare the WAV reader's floats with miniaudio's decoded samples.

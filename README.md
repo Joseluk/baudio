@@ -64,6 +64,8 @@ Experimental. The public API can change.
 - [Streaming voices](docs/streams.md) use bounded input buffers and preserve fractional playback
   across refills. [Virtual voices](docs/mixer.md#large-voice-pools) keep time without mixing.
 - Nested buses control groups and the master. Blocks can have any whole number of frames.
+- [Channel matrices](docs/mixer.md#channel-conversion) route, reorder and downmix PCM,
+  with standard mono through 7.1 layouts and custom signed weights.
 - A [filtered streaming resampler](docs/mixer.md#filtered-streams) reports consumed and
   written frames for each pair of input and output buffers.
 - [Spatial voices](docs/spatial.md) follow a listener with distance and angular attenuation,

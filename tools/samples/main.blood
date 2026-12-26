@@ -87,6 +87,21 @@ priv fn movement() needs { std.sys.Stdio } fails { baudio.Error, std.sys.IoError
     }
 }
 
+priv fn matrix(outputs: u64) needs { std.sys.Stdio } fails { baudio.Error, std.sys.IoError } {
+    for inputs in 1u64..9 {
+        let convert = baudio.ChannelMatrix.standard(inputs, outputs)?
+        let src = Vec.filled((inputs + 1) * inputs, 0.0f32)
+        let dst = Vec.filled((inputs + 1) * outputs, 99.0f32)
+        for i in 0..inputs {
+            src[i * inputs + i] = 1.0
+            src[inputs * inputs + i] = (((i * 37 + 11 * 13) % 97).to_f32() - 48.0) / 64.0
+        }
+        let block = dst.view_of_mut()
+        convert.process(mut block, src.view_of())?
+        for value in block { std.sys.Stdio.write_out("matrix$outputs ${value.to_bits()}\n")? }
+    }
+}
+
 priv fn resample(name: str, rate_in: u32, rate_out: u32)
     needs { std.sys.Stdio } fails { baudio.Error, std.sys.IoError } {
     let mixer = baudio.Mixer.new(.{ sample_rate: rate_out }, 1)?
@@ -176,6 +191,7 @@ pub fn main() needs { std.sys.Stdio } fails { baudio.Error, baudio.WavError, std
     positions()?
     for channels in 1u64..9 { speakers(channels)? }
     movement()?
+    for outputs in 1u64..9 { matrix(outputs)? }
     resample("upsample", 44100, 48000)?
     resample("downsample", 48000, 32000)?
     filtered("filtered-up", 44100, 48000)?

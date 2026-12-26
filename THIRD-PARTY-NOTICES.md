@@ -13,7 +13,10 @@ Doppler calculations of `ma_spatializer`. The scaling and truncation rules in
 `pkg/baudio/encoding.blood` follow the scalar `ma_pcm_*_to_f32__reference` and
 `ma_pcm_f32_to_*__reference` functions with no dither. `pkg/baudio/resampler.blood`
 adapts the clock and low-pass stages of `ma_linear_resampler`, `ma_lpf`, `ma_lpf2` and
-`ma_biquad`. The test programs in `tools/reference` call the original implementation separately,
+`ma_biquad`. The layouts and weights in `pkg/baudio/channels.blood` and
+`pkg/baudio/spatial/speakers.blood` adapt `ma_channel_converter`, the Microsoft channel
+map and `ma_calculate_channel_position_rectangular_weight`. The test programs in
+`tools/reference` call the original implementation separately,
 including its FLAC decoder. The MP3 decoder and generated tables in `pkg/baudio/mp3`
 also adapt the embedded dr_mp3 0.7.4 under the same license. See the
 [MP3 source and table notice](docs/mp3-notice.md) for the functions, formulas and reproduction
