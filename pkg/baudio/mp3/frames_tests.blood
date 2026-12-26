@@ -1,0 +1,76 @@
+namespace baudio.mp3
+
+// MPEG-1, 128 kbit/s, 44.1 kHz. Zero side information and main data encode silence.
+priv fn silent_frame() -> Vec<u8> {
+    let frame = Vec.filled(417, 0u8)
+    frame[0] = 255
+    frame[1] = 251
+    frame[2] = 144
+    frame[3] = 192
+    move frame
+}
+
+test "probe walks actual frames with padding and leading and trailing metadata" {
+    let frame = silent_frame()
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("ID3")
+    bytes.push_bytes([4, 0, 0, 0, 0, 0, 2, 255, 255])
+    bytes.push_bytes(frame)
+    frame[2] = 146
+    bytes.push_bytes(frame)
+    bytes.push_byte(0)
+    bytes.push_str("TAG")
+    bytes.resize(bytes.len() + 125, 0)
+    let info = probe(bytes)?
+    assert info.format.sample_rate == 44100 && info.format.channels == 1
+    assert info.frames == 2304 && info.delay == 0 && info.padding == 0
+}
+
+test "invalid, unsupported and truncated headers fail before any sample allocation" {
+    let frame = silent_frame()
+    for i in 0..417 { assert (try probe(frame.view_of()[..i])) is .Err(.Truncated) }
+    frame[0] = 254
+    assert (try probe(frame)) is .Err(.InvalidHeader)
+    frame[0] = 255
+    frame[2] = 0
+    assert (try probe(frame)) is .Err(.UnsupportedBitrate)
+    frame[2] = 144
+    frame[1] = 253
+    assert (try probe(frame)) is .Err(.UnsupportedLayer)
+    assert (try probe([73, 68, 51, 4, 0, 0, 128, 0, 0, 0])) is .Err(.InvalidTag)
+    assert (try probe([73, 68, 51, 4, 0, 0, 127, 127, 127, 127])) is .Err(.Truncated)
+}
+
+test "changes to the channel count are rejected" {
+    let frame = silent_frame()
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(frame)
+    frame[3] = 0
+    bytes.push_bytes(frame)
+    assert (try probe(bytes)) is .Err(.FormatChange)
+}
+
+// The packed LAME field specifies 576 encoder delay and 700 encoder padding.
+priv fn tagged(frame: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(frame[..4])
+    out.resize(21, 0)
+    out.push_str("Info")
+    out.push_u32_be(1)
+    out.push_u32_be(2)
+    out.push_str("LAME")
+    out.resize(54, 0)
+    out.push_bytes([36, 2, 188])
+    out.resize(417, 0)
+    out.push_bytes(frame)
+    out.push_bytes(frame)
+    out.into_vec()
+}
+
+test "count the Xing header once and split the decoder latency across both ends" {
+    let bytes = tagged(silent_frame())
+    let info = probe(bytes)?
+    assert info.frames == 1028 && info.delay == 1105 && info.padding == 171
+    bytes[29] = 255
+    assert (try probe(bytes)) is .Err(.InvalidTag)
+}
