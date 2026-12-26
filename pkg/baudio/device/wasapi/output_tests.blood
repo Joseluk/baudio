@@ -1,0 +1,26 @@
+namespace baudio.device.wasapi
+
+test "shared mode uses packed float frames with a complete wave format" {
+    let wave = wave_format(.{})?
+    assert wave.bits == 32 && wave.tag == 3 && wave.extra == 0
+    assert wave.channels == 2 && wave.alignment == 8
+    assert wave.rate == 48000 && wave.bytes_per_second == 384000
+    let mono = wave_format(.{ channels: 1, sample_rate: 44100 })?
+    assert mono.bytes_per_second == 176400 && mono.alignment == 4
+    assert (try wave_format(.{ channels: 4 })) is .Err(.InvalidFormat)
+    assert (try wave_format(.{ sample_rate: 0 })) is .Err(.InvalidFormat)
+}
+
+test "HRESULT successes include S_FALSE and failures keep their operation and code" {
+    check(.Apartment, 0)?
+    check(.Apartment, 1)?
+    let result = try check(.Initialize, -5)
+    assert result is .Err(.Native { stage: .Initialize, code: -5 })
+}
+
+test "the endpoint bounds headroom and silences non-finite samples" {
+    assert device_sample(-1.5) == -1.0 && device_sample(1.25) == 1.0
+    assert device_sample(0.375) == 0.375
+    assert device_sample(std.f32.from_bits(0x7fc00000)) == 0.0
+    assert device_sample(std.f32.from_bits(0x7f800000)) == 0.0
+}

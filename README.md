@@ -42,7 +42,8 @@ Experimental. The public API can change.
 - Nested buses control groups and the master. Blocks can have any whole number of frames.
 - [Spatial voices](docs/spatial.md) follow a listener with distance and angular attenuation,
   speaker gains and Doppler shift.
-- File formats and device adapters are the next steps.
+- An optional [device queue and WASAPI adapter](docs/devices.md) handle partial writes
+  and silent underruns without any host dependency in the mixer.
 
 ## Check the samples
 

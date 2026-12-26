@@ -1,0 +1,35 @@
+/// Explicit, silent device smoke test. Never selected by the offline suite.
+namespace wasapi_probe
+
+priv fn probe() needs { baudio.device.wasapi.Api, std.Unsafe, std.sys.Stdio, std.sys.Clock }
+    fails { baudio.Error, baudio.device.Error, baudio.device.wasapi.Error, std.sys.IoError } {
+    let format = baudio.Format {}
+    let mixer = baudio.Mixer.new(format, 1)?
+    let queue = baudio.device.Queue.new(format, 4096)?
+    let output = baudio.device.wasapi.Output.open(format, 1024)?
+    defer baudio.device.wasapi.Output.close(move output)
+    let frames = queue.render(mut mixer, queue.capacity())?
+    let first = output.write(mut queue)?
+    output.start()?
+    let sent = first
+    for _ in 0..500 {
+        sent += output.write(mut queue)?
+        if sent == frames && output.pending()? == 0 { break }
+        std.sys.Clock.sleep(std.time.millis(2))
+    }
+    let pending = output.pending()?
+    output.stop()?
+    if sent != frames || pending != 0 { fail baudio.device.wasapi.Error.InvalidBuffer }
+    std.sys.Stdio.write_out("WASAPI accepted and drained $sent silent frames (capacity ${output.capacity()}).\n")?
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Clock }
+    fails { baudio.Error, baudio.device.Error, baudio.device.wasapi.Error, std.sys.IoError } {
+    if std.os.target() is .Windows {
+        provide { std.Unsafe } {
+            provide { baudio.device.wasapi.Api } { probe()? }
+        }
+    } else {
+        std.sys.Stdio.write_out("The WASAPI probe runs on Windows.\n")?
+    }
+}

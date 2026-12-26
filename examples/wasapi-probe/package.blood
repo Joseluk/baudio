@@ -1,0 +1,12 @@
+Package {
+    name: "wasapi-probe"
+    src: "."
+    entry: "wasapi_probe.main"
+    deps: [
+        Dep { name: "baudio" }
+        Dep { name: "baudio.device" }
+        Dep { name: "baudio.device.wasapi", allow_ffi: true }
+    ]
+    caps: [.Stdio, .Clock]
+    ffi: Ffi { symbols: ["@indirect"] }
+}
