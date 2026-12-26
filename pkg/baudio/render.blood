@@ -102,8 +102,17 @@ priv fn render_source(mut voice: Voice, clips: Vec<Source>, mut streams: Vec<Str
     if voice.streaming {
         render_stream(mut voice, mut streams[index], format, mut output, base, count)
     } else if clips[index].clip is .Some(clip) {
-        render_voice(mut voice, clip, format, mut output, base, count)
+        let frames = if voice.releasing {
+            let remaining = (voice.fader.curve.frames - voice.fader.frame).to_u64()
+            std.num.min(count, voice.delay.saturating_add(remaining))
+        } else { count }
+        render_voice(mut voice, clip, format, mut output, base, frames)
+        if release_finished(voice) { voice.active = false }
     }
+}
+
+priv fn release_finished(voice: Voice) -> bool {
+    voice.releasing && voice.fader.frame == voice.fader.curve.frames
 }
 
 /// Replace the whole block, including any silent tail. A partial frame fails before any write.

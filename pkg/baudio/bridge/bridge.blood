@@ -111,6 +111,14 @@ pub fn place(handle: u64, slot: u32, x: f32, y: f32, z: f32, frames: u32) -> u32
     } ?? 0
 }
 
+@export("baudio_fade_out")
+pub fn fade_out(handle: u64, slot: u32, frames: u32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        let .Some(id) = active(session, slot) else { return 0 }
+        flag((try session.mixer.fade_out(id, frames)) is .Ok(_))
+    } ?? 0
+}
+
 @export("baudio_listener")
 pub fn listener(handle: u64, x: f32, y: f32, z: f32, dx: f32, dy: f32, dz: f32, frames: u32) -> u32 {
     std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>

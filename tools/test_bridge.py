@@ -24,6 +24,7 @@ def bindings(path):
         "baudio_active": (u32, u64, u32),
         "baudio_stop": (u32, u64, u32),
         "baudio_fade": (u32, u64, u32, f32, u32),
+        "baudio_fade_out": (u32, u64, u32, u32),
         "baudio_place": (u32, u64, u32, f32, f32, f32, u32),
         "baudio_listener": (u32, u64, f32, f32, f32, f32, f32, f32, u32),
         "baudio_render": (u32, u64, c.POINTER(f32), size),
@@ -97,6 +98,11 @@ def exercise(lib):
         assert list(output) == [c.c_float(0.2).value, 1] + [0] * 10
         assert lib.baudio_stop(handle, 0) == 1
         assert lib.baudio_stop(handle, 0) == 0
+        assert lib.baudio_play(handle, 0, 1, 1, 0, 1, 1, 0) == 1
+        assert lib.baudio_fade_out(handle, 0, 2) == 1
+        assert lib.baudio_render(handle, output, len(output)) == 1
+        assert list(output) == [1, 1] + [0] * 10
+        assert lib.baudio_active(handle, 0) == 0
         assert lib.baudio_close(handle) == 1
         assert lib.baudio_close(handle) == 0
         assert lib.baudio_render(handle, output, len(output)) == 0

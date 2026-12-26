@@ -53,7 +53,8 @@ Voice slots start at 0. A live slot must finish
 or receive `stop` before reuse. `play` also accepts `pan`, `pitch`, `looping` and `delay`.
 Send `place` with a slot and coordinates `x`, `y`, `z`, or `listener` with coordinates and
 direction `dx`, `dy`, `dz`. `fade` takes a slot, target `end` and duration `frames`.
-Both spatial commands accept the same duration for gain smoothing. Stop processing with
+Both spatial commands accept the same duration for gain smoothing. `fadeOut` fades a voice
+over `frames` and frees its slot. Stop processing with
 `{ op: "close" }` and disconnect the node. Rejected controls return a message with `rejected`
 and `slot`. The bridge does not fetch files, prompt for microphone access or connect to a destination.
 

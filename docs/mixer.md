@@ -57,6 +57,11 @@ frame 0 and reaches its end gain at frame N. Length zero selects the end gain at
 replaces an envelope starting at the gain of the next frame. The independent volume multiplies it.
 Pausing freezes the delay, source and fade. A zero volume advances them silently.
 
+`fade_to(id, 0.0, frames)` leaves a looping voice active and silent. `fade_out(id, frames)`
+frees its slot at the end of the ramp, or immediately for zero frames. Another `fade_to`
+before the last ramp sample cancels retirement. A stream that runs out of input waits for more
+data before continuing the fade.
+
 `position` and `seek` count **source frames**. Pitch is a speed ratio in [1/256, 256]. A rational
 clock tracks source rate times pitch over output rate. Pitch is rounded to multiples of 2⁻²⁰ and
 unit pitch keeps the exact rate ratio. Fractional reads interpolate linearly. The last sample holds

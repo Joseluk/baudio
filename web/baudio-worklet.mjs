@@ -50,6 +50,9 @@ class BaudioProcessor extends AudioWorkletProcessor {
             case "fade":
                 ok = api.baudio_fade(handle, slot, message.end, frames);
                 break;
+            case "fadeOut":
+                ok = api.baudio_fade_out(handle, slot, frames);
+                break;
             case "place":
                 ok = api.baudio_place(handle, slot, x, y, z, frames);
                 break;

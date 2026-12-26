@@ -1,0 +1,64 @@
+namespace baudio
+
+test "fade-out retires an infinite loop exactly after the ramp including a delayed start" {
+    let mix = Mixer.new(.{ channels: 1 }, 1)?
+    let id = add_mono(mut mix, [1.0])?
+    let v = mix.play(id, .{ looping: true, delay: 2 })?
+    mix.fade_out(v, 4)?
+    assert block(mut mix, 4)? == [0.0, 0.0, 1.0, 0.75]
+    assert mix.is_active(v)
+    mix.set_paused(v, true)?
+    assert block(mut mix, 2)? == [0.0, 0.0]
+    mix.set_paused(v, false)?
+    assert block(mut mix, 3)? == [0.5, 0.25, 0.0]
+    assert !mix.is_active(v) && mix.active_count() == 0
+    let again = mix.play(id, .{ looping: true })?
+    mix.fade_out(again, 0)?
+    assert mix.active_count() == 0
+}
+
+test "a replacement fade cancels retirement and keeps the original next gain" {
+    let mix = Mixer.new(.{ channels: 1 }, 1)?
+    let id = add_mono(mut mix, [1.0])?
+    let v = mix.play(id, .{ looping: true })?
+    mix.fade_out(v, 4)?
+    assert block(mut mix, 2)? == [1.0, 0.75]
+    mix.fade_to(v, 1.0, 2)?
+    assert block(mut mix, 3)? == [0.5, 0.75, 1.0]
+    assert mix.is_active(v)
+    mix.set_virtual(v, true)?
+    mix.fade_out(v, 3)?
+    assert block(mut mix, 5)? == Vec.filled(5, 0.0f32)
+    assert !mix.is_active(v)
+}
+
+test "a stream release waits through starvation and preserves the unplayed suffix" {
+    let mix = Mixer.new(.{ channels: 1 }, 1)?
+    let id = mix.add_stream(.{ channels: 1 }, 4)?
+    let v = mix.play_stream(id, .{})?
+    mix.fade_out(v, 2)?
+    assert block(mut mix, 19)? == Vec.filled(19, 0.0f32)
+    assert mix.is_active(v) && mix.stream_info(id)?.underrun_frames == 19
+    let _ = mix.write_stream(id, [1.0, 0.5, 0.125])?
+    assert block(mut mix, 4)? == [1.0, 0.25, 0.0, 0.0]
+    assert !mix.is_active(v) && mix.stream_info(id)?.queued == 1
+    let _ = mix.play_stream(id, .{})?
+    mix.finish_stream(id)?
+    assert block(mut mix, 1)? == [0.125]
+}
+
+test "crossfading two buses preserves unity at arbitrary block boundaries" {
+    let mix = Mixer.new(.{ channels: 1 }, 2)?
+    let old = mix.add_bus(BusId.master())?
+    let new = mix.add_bus(BusId.master())?
+    let id = add_mono(mut mix, [1.0])?
+    let _ = mix.play(id, .{ looping: true, bus: old })?
+    let _ = mix.play(id, .{ looping: true, bus: new })?
+    mix.fade_bus_to(new, 0.0, 0)?
+    mix.fade_bus_to(old, 0.0, 257)?
+    mix.fade_bus_to(new, 1.0, 257)?
+    for count in [1u64, 13, 61, 256, 2] {
+        let span = block(mut mix, count)?
+        for x in span { assert x == 1.0 }
+    }
+}

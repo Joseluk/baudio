@@ -52,6 +52,7 @@ priv struct Voice {
     priv volume: f32 = 1.0
     priv pan: Pan = .{}
     priv fader: Fader = .{}
+    priv releasing: bool = false
     priv looping: bool = false
 }
 
@@ -189,6 +190,16 @@ pub fn Mixer.set_pan(mut mixer: Mixer, id: VoiceId, position: f32, mode: PanMode
 pub fn Mixer.fade_to(mut mixer: Mixer, id: VoiceId, end: f32, frames: u32) fails { Error } {
     let i = voice_index(mixer, id)?
     retarget(mut mixer.voices[i].fader, end, frames)?
+    mixer.voices[i].releasing = false
+}
+
+/// Fade to zero and free the voice after the last ramp sample, even for an infinite loop.
+/// A later fade_to cancels retirement. Pauses and input starvation suspend the ramp.
+pub fn Mixer.fade_out(mut mixer: Mixer, id: VoiceId, frames: u32) fails { Error } {
+    if frames == 0 { mixer.stop(id)?; return }
+    let i = voice_index(mixer, id)?
+    retarget(mut mixer.voices[i].fader, 0.0, frames)?
+    mixer.voices[i].releasing = true
 }
 
 pub fn Mixer.set_pitch(mut mixer: Mixer, id: VoiceId, pitch: f32) fails { Error } {

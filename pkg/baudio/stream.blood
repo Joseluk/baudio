@@ -177,5 +177,6 @@ priv fn render_stream(mut voice: Voice, mut s: Stream, format: Format, mut outpu
         }
         advance_frame(mut voice, whole, fraction, period)
         discard_played(mut voice, mut s)
+        if release_finished(voice) { voice.active = false }
     }
 }
