@@ -1,0 +1,52 @@
+namespace baudio
+
+priv fn expect_bytes(encoding: Encoding, expected: [u8]) fails { PcmError } {
+    let bytes = Vec.filled(expected.len(), 0u8)
+    let dst = bytes.view_of_mut()
+    encoding.encode_into(mut dst, [-2.0, -0.5, 0.0, 0.5, 2.0])?
+    for i in 0..expected.len() { assert dst[i] == expected[i] }
+}
+
+test "integer encoding clips, truncates toward zero and packs little endian" {
+    expect_bytes(.U8, [0, 63, 127, 191, 255])?
+    expect_bytes(.S16, [1, 128, 1, 192, 0, 0, 255, 63, 255, 127])?
+    expect_bytes(.S24, [1, 0, 128, 1, 0, 192, 0, 0, 0, 255, 255, 63, 255, 255, 127])?
+    expect_bytes(.S32, [1, 0, 0, 128, 1, 0, 0, 192, 0, 0, 0, 0, 255, 255, 255, 63, 255, 255, 255, 127])?
+}
+
+test "decode signed minima, minus one and maxima, and both unsigned endpoints" {
+    let dst: [f32; 3] = [0.0, 0.0, 0.0]
+    Encoding.U8.decode_into(mut dst, [0, 127, 255])?
+    assert dst[0] == -1.0 && dst[1] < 0.0 && dst[2] == 1.0
+    Encoding.S16.decode_into(mut dst, [0, 128, 255, 255, 255, 127])?
+    assert dst[0] == -1.0 && dst[1] == -1.0 / 32768.0 && dst[2] == 32767.0 / 32768.0
+    Encoding.S24.decode_into(mut dst, [0, 0, 128, 255, 255, 255, 255, 255, 127])?
+    assert dst[0] == -1.0 && dst[1] == -1.0 / 8388608.0 && dst[2] == 8388607.0 / 8388608.0
+    Encoding.S32.decode_into(mut dst, [0, 0, 0, 128, 255, 255, 255, 255, 255, 255, 255, 127])?
+    assert dst[0] == -1.0 && dst[1] == -1.0 / 2147483648.0 && dst[2] == 1.0
+}
+
+test "float conversion preserves headroom, subnormals and negative zero" {
+    let samples: [f32; 3] = [2.5, std.f32.from_bits(1), std.f32.from_bits(0x80000000)]
+    let packed = Vec.filled(12, 0u8)
+    let dst = packed.view_of_mut()
+    Encoding.F32.encode_into(mut dst, samples)?
+    assert dst[2] == 32 && dst[3] == 64 && dst[4] == 1 && dst[11] == 128
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    Encoding.F32.decode_into(mut out, dst)?
+    for i in 0..3 { assert samples[i].to_bits() == out[i].to_bits() }
+}
+
+test "PCM errors leave caller storage unchanged" {
+    let out: [f32; 2] = [3.0, 4.0]
+    let bytes = Vec.filled(8, 42u8)
+    let dst = bytes.view_of_mut()
+    assert (try Encoding.S24.decode_into(mut out, [1, 2, 3, 4, 5])) is .Err(.InvalidLength)
+    assert (try Encoding.S16.decode_into(mut out, [1, 2])) is .Err(.InvalidLength)
+    assert (try Encoding.U8.encode_into(mut dst, out)) is .Err(.InvalidLength)
+    assert (try Encoding.S32.encode_into(mut dst, [1.0, std.f32.from_bits(0x7fc00000)])) is .Err(.InvalidSample)
+    assert (try Encoding.F32.encode_into(mut dst, [1.0, std.f32.from_bits(0xff800000)])) is .Err(.InvalidSample)
+    for byte in dst { assert byte == 42 }
+    assert (try Encoding.F32.decode_into(mut out, [0, 0, 0, 0, 0, 0, 128, 127])) is .Err(.InvalidSample)
+    assert out[0] == 3.0 && out[1] == 4.0
+}
