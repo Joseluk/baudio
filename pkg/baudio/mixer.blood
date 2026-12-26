@@ -65,6 +65,7 @@ pub struct Mixer {
     priv buses: Vec<Bus>
     priv scratch: Vec<f32>
     priv listener: Listener = .{}
+    priv right: Vec3 = .{ x: 1.0 }
     priv speakers: [Speaker; 8]
 }
 

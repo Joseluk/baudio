@@ -36,7 +36,7 @@ pub fn Mixer.place(mut mixer: Mixer, id: VoiceId, move emitter: Emitter, frames:
     let i = voice_index(mixer, id)?
     if !known_layout(mixer.format.channels) { fail .InvalidLayout }
     check_emitter(emitter)?
-    let spatial = locate(mixer.listener, emitter)
+    let spatial = locate(mixer.listener, mixer.right, emitter)
     move_source(mut mixer.voices[i], spatial, mixer.speakers, mixer.format.channels, frames)
     mixer.voices[i].emitter = .Some(move emitter)
 }
@@ -51,7 +51,7 @@ pub fn Mixer.unplace(mut mixer: Mixer, id: VoiceId) fails { Error } {
 
 /// Update all placed voices. Ordinary voices are independent of the listener.
 pub fn Mixer.set_listener(mut mixer: Mixer, move listener: Listener, frames: u32) fails { Error } {
-    check_listener(listener)?
+    mixer.right = listener_axis(listener)?
     mixer.listener = move listener
     update_scene(mut mixer, frames)
 }
@@ -63,7 +63,7 @@ priv fn update_scene(mut mixer: Mixer, frames: u32) {
             let i = word * 64 + mask.trailing_zeros()
             mask &= mask - 1
             if mixer.voices[i].emitter is .Some(emitter) {
-                let spatial = locate(mixer.listener, emitter)
+                let spatial = locate(mixer.listener, mixer.right, emitter)
                 move_source(mut mixer.voices[i], spatial, mixer.speakers, mixer.format.channels, frames)
             }
         }

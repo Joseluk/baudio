@@ -33,14 +33,14 @@ pub struct Emitter {
     pub min_channel_gain: f32 = 0.2
 }
 
-priv fn check_listener(listener: Listener) fails { Error } {
+priv fn listener_axis(listener: Listener) -> Vec3 fails { Error } {
     if !valid_vector(listener.position) || !valid_vector(listener.velocity) ||
        !direction_ok(listener.forward) || !direction_ok(listener.up) ||
-       !direction_ok(cross(unit(listener.forward), unit(listener.up))) ||
        !listener.speed_of_sound.is_finite() || listener.speed_of_sound <= 0.0 ||
        !valid_cone(listener.cone) {
         fail .InvalidListener
     }
+    right_axis(listener.forward, listener.up)?
 }
 
 priv fn check_emitter(source: Emitter) fails { Error } {
@@ -95,12 +95,12 @@ pub struct Spatial {
 
 /// Evaluate a listener and a source without allocating or starting a voice.
 pub fn spatialize(listener: Listener, source: Emitter) -> Spatial fails { Error } {
-    check_listener(listener)?
+    let right = listener_axis(listener)?
     check_emitter(source)?
-    locate(listener, source)
+    locate(listener, right, source)
 }
 
-priv fn locate(listener: Listener, source: Emitter) -> Spatial {
+priv fn locate(listener: Listener, axis: Vec3, source: Emitter) -> Spatial {
     let level = if listener.enabled { 1.0f32 } else { 0.0f32 }
     if source.attenuation is .None { return Spatial { gain: level, doppler: 1.0 } }
     let offset = if source.relative { source.position } else { difference(source.position, listener.position) }
@@ -112,15 +112,15 @@ priv fn locate(listener: Listener, source: Emitter) -> Spatial {
 
     let direction = scaled(offset, 1.0 / distance)
     let toward = scaled(direction, -1.0)
-    let forward = if source.relative { Vec3 { z: -1.0 } } else { unit(listener.forward) }
-    let right = if source.relative { Vec3 { x: 1.0 } } else { unit(cross(forward, unit(listener.up))) }
-    let front = dot(forward, direction)
-    gain *= cone_gain(source.cone, dot(unit(source.direction), toward))
+    let forward = if source.relative { Vec3 { z: -1.0 } } else { listener.forward }
+    let right = if source.relative { Vec3 { x: 1.0 } } else { axis }
+    let front = cosine(forward, offset)
+    if source.cone.inner < 6.283185 { gain *= cone_gain(source.cone, -cosine(source.direction, offset)) }
     gain *= cone_gain(listener.cone, front)
     Spatial {
         gain: level * gain.clamp(source.min_gain, source.max_gain),
         doppler: shift(listener, source, toward),
-        right: dot(right, direction), front,
+        right: dot(right, direction), front: front.to_f32(),
         strength: source.directional_factor, minimum: source.min_channel_gain
     }
 }

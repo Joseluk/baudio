@@ -1,0 +1,23 @@
+namespace baudio
+
+test "an emitter pointing at the listener is inside its narrow inner cone" {
+    let on_axis = spatialize(.{}, .{ position: .{ z: 1.0 }, cone: .{ inner: 0.0001, outer: 0.0002 } })?
+    assert on_axis.gain == 1.0
+}
+
+test "a forward source stays centered with a nearly parallel valid up vector" {
+    // The sine of the angle is about 1.0834e-6 for these f32 inputs.
+    let forward = Vec3 { x: 7.0, y: 5.0, z: 6.0 }
+    let listener = Listener { forward, up: .{ x: 7.0000151, y: 5.0, z: 6.0 } }
+    let source = spatialize(listener, .{ position: forward, min_distance: 12.0 })?
+    let left = source.channel_gain(2, 0)?
+    let right = source.channel_gain(2, 1)?
+    assert (left - right).abs() < 0.00001
+}
+
+test "listener validation rejects an angle whose sine is below the minimum" {
+    // |forward x up| / (|forward| * |up|) is about 9.4485e-7.
+    let forward = Vec3 { x: 7.0, y: 8.0, z: 8.0 }
+    let listener = Listener { forward, up: .{ x: 7.000015, y: 8.0, z: 8.0 } }
+    assert (try spatialize(listener, .{})) is .Err(.InvalidListener)
+}
