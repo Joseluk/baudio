@@ -26,6 +26,8 @@ decoder setup, buffer growth and blocking system calls out of real-time callback
 
 On Linux, see [ALSA and PulseAudio](linux.md) for the corresponding push APIs, dependencies
 and null-device checks.
+On macOS, the [Core Audio adapter](coreaudio.md) uses three reusable output buffers.
+For a browser or another host language, see [Web Audio and the native ABI](web.md).
 
 ## Windows shared playback
 

@@ -68,3 +68,20 @@ jobs:
           mkdir -p target
           blood build baudio.bridge --release --emit cdylib --emit-header target/baudio.h -o target/baudio.dll
           python tools/test_bridge.py target/baudio.dll
+
+  macos:
+    name: test on macOS and link Core Audio
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      BLOOD_SHA256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Blood
+        run: sh tools/install-blood.sh "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: blood check
+      - run: blood test --release
+      - name: Link the silent probe without opening a device
+        run: |
+          mkdir -p target
+          blood build coreaudio_probe.main --release -o target/coreaudio-probe

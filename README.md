@@ -47,8 +47,9 @@ Experimental. The public API can change.
 - [PCM and WAV](docs/wav.md) handle U8, S16, S24, S32 and float32 in memory, as a whole
   clip or in caller-sized blocks.
   Run `blood run wav_example.main` for the encode, decode and mix path.
-- The [device queue and WASAPI adapter](docs/devices.md) and [ALSA and PulseAudio](docs/linux.md)
-  are optional. Device code stays outside the mixer.
+- The [device queue and WASAPI adapter](docs/devices.md), [ALSA and PulseAudio](docs/linux.md)
+  and [Core Audio](docs/coreaudio.md) are optional. Device code stays outside the mixer.
+  The macOS playback path still needs a native device test.
 - The [host bridge](docs/web.md) exports a native shared library or a standalone WebAssembly
   module with a stereo AudioWorklet processor.
 
