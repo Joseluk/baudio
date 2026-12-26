@@ -1,0 +1,132 @@
+namespace baudio
+
+priv fn close_enough(actual: f32, expected: f32) -> bool { (actual - expected).abs() <= 0.000001 }
+
+test "coincidence bypasses angular effects, and inverse gain falls with distance" {
+    let center = spatialize(.{}, .{ velocity: .{ x: 100.0 }, cone: .{ inner: 0.0, outer: 0.0 } })?
+    assert center.gain == 1.0 && center.doppler == 1.0
+    assert center.channel_gain(2, 0)? == 1.0 && center.channel_gain(2, 1)? == 1.0
+    let far = spatialize(.{}, .{ position: .{ x: 4.0 } })?
+    assert far.gain == 0.25
+    assert far.channel_gain(1, 0)? == 0.25
+    assert far.channel_gain(2, 0)? == 0.05 && far.channel_gain(2, 1)? == 0.25
+    let front = spatialize(.{}, .{ position: .{ z: -2.0 } })?
+    assert front.channel_gain(2, 0)? == 0.25 && front.channel_gain(2, 1)? == 0.25
+}
+
+test "linear and exponential falloff honor distance and gain bounds" {
+    let linear = spatialize(.{}, .{ position: .{ y: 3.0 }, attenuation: .Linear, max_distance: 5.0 })?
+    assert linear.gain == 0.5
+    let far = spatialize(.{}, .{ position: .{ z: 50.0 }, attenuation: .Linear, max_distance: 5.0,
+                                 min_gain: 0.25 })?
+    assert far.gain == 0.25
+    let curve = spatialize(.{}, .{ position: .{ z: -6.0 }, attenuation: .Exponential,
+                                   min_distance: 2.0, max_distance: 4.0, rolloff: 2.0 })?
+    assert close_enough(curve.gain, 0.25)
+    let flat = spatialize(.{}, .{ position: .{ x: 100.0 }, max_distance: 1.0, max_gain: 0.75 })?
+    assert flat.gain == 0.75
+    let direct = spatialize(.{}, .{ position: .{ x: 2.0 }, attenuation: .None, velocity: .{ x: 4.0 } })?
+    assert direct.channel_gain(2, 0)? == 1.0 && direct.doppler == 1.0
+}
+
+test "world rotation, translation and listener-local coordinates give the same stereo direction" {
+    let listener = Listener { position: .{ x: 5.0 }, forward: .{ x: 2.0 }, up: .{ x: 1.0, y: 3.0 } }
+    let world = spatialize(listener, .{ position: .{ x: 5.0, z: 1.0 } })?
+    let local = spatialize(listener, .{ position: .{ x: 1.0 }, relative: true })?
+    assert close_enough(world.channel_gain(2, 1)?, 1.0)
+    assert world.channel_gain(2, 0)? == local.channel_gain(2, 0)?
+    assert close_enough(world.channel_gain(2, 1)?, local.channel_gain(2, 1)?)
+    let wide = spatialize(.{}, .{ position: .{ x: -1.0 }, directional_factor: 0.5, min_channel_gain: 0.0 })?
+    assert wide.channel_gain(2, 1)? == 0.5
+}
+
+test "source and listener cones attenuate both sides of the path" {
+    let cone = Cone { inner: 0.5, outer: 1.0, outer_gain: 0.25 }
+    let listener = Listener { cone }
+    let front = spatialize(listener, .{ position: .{ z: -1.0 }, direction: .{ z: 2.0 }, cone })?
+    assert front.gain == 1.0
+    let behind = spatialize(listener, .{ position: .{ z: 1.0 }, direction: .{ z: 1.0 }, cone })?
+    assert behind.gain == 0.0625
+    let midway = spatialize(.{}, .{ position: .{ x: -1.0 }, direction: .{ z: 1.0 },
+                                     cone: .{ inner: 0.0, outer: 6.2831855, outer_gain: 0.25 } })?
+    assert close_enough(midway.gain, 0.625)
+}
+
+test "surround layouts distinguish front, rear and side speakers and keep LFE nondirectional" {
+    let front = spatialize(.{}, .{ position: .{ z: -1.0 } })?
+    assert close_enough(front.channel_gain(4, 0)?, 0.85355)
+    assert front.channel_gain(4, 3)? == 0.2
+    assert front.channel_gain(6, 2)? == 1.0 && front.channel_gain(6, 3)? == 1.0
+    let right = spatialize(.{}, .{ position: .{ x: 1.0 } })?
+    assert right.channel_gain(8, 6)? == 0.2 && right.channel_gain(8, 7)? == 1.0
+    assert (try right.channel_gain(5, 0)) is .Err(.InvalidLayout)
+    assert (try right.channel_gain(8, 8)) is .Err(.InvalidLayout)
+    let mixer = Mixer.new(.{ channels: 4 }, 1)?
+    let id = add_mono(mut mixer, [1.0])?
+    let v = mixer.play(id, .{})?
+    mixer.place(v, .{ position: .{ z: -1.0 } }, 0)?
+    let quad = block(mut mixer, 1)?
+    for c in 0..4 { assert quad[c] == front.channel_gain(4, c)? }
+}
+
+test "radial velocities change pitch with bounded behavior at sonic speed" {
+    let listener = Listener { speed_of_sound: 100.0 }
+    let approach = spatialize(listener, .{ position: .{ x: 1.0 }, velocity: .{ x: -50.0 } })?
+    assert approach.doppler == 2.0
+    let away = spatialize(.{ speed_of_sound: 100.0, velocity: .{ x: -25.0 } },
+                          .{ position: .{ x: 1.0 }, velocity: .{ x: 50.0 } })?
+    assert away.doppler == 0.5
+    let lateral = spatialize(listener, .{ position: .{ z: 2.0 }, velocity: .{ x: -50.0 } })?
+    assert lateral.doppler == 1.0
+    let sonic = spatialize(listener, .{ position: .{ x: 1.0 }, velocity: .{ x: -100.0 } })?
+    assert sonic.doppler == 256.0
+    let off = spatialize(listener, .{ position: .{ x: 1.0 }, velocity: .{ x: -100.0 }, doppler_factor: 0.0 })?
+    assert off.doppler == 1.0
+}
+
+test "placement multiplies explicit pitch and unplacing restores ordinary playback" {
+    let mixer = Mixer.new(.{ channels: 1 }, 1)?
+    mixer.set_listener(.{ speed_of_sound: 100.0 }, 0)?
+    let id = add_mono(mut mixer, [0.0, 0.25, 0.5, 0.75, 1.0])?
+    let v = mixer.play(id, .{ looping: true })?
+    mixer.place(v, .{ position: .{ x: 1.0 }, velocity: .{ x: -50.0 } }, 0)?
+    assert block(mut mixer, 2)? == [0.0, 0.5]
+    mixer.set_pitch(v, 0.5)?
+    assert block(mut mixer, 2)? == [1.0, 0.0]
+    mixer.unplace(v)?
+    assert block(mut mixer, 2)? == [0.25, 0.375]
+}
+
+test "speaker gains glide from the next output frame when movement interrupts a ramp" {
+    let mixer = Mixer.new(.{}, 1)?
+    let id = add_mono(mut mixer, [1.0])?
+    let v = mixer.play(id, .{ looping: true })?
+    mixer.place(v, .{ position: .{ x: -1.0 }, min_channel_gain: 0.0 }, 0)?
+    assert block(mut mixer, 1)? == [1.0, 0.0]
+    mixer.place(v, .{ position: .{ x: 1.0 }, min_channel_gain: 0.0 }, 4)?
+    assert block(mut mixer, 1)? == [1.0, 0.0]
+    assert block(mut mixer, 1)? == [0.75, 0.25]
+    mixer.set_listener(.{ enabled: false }, 2)?
+    assert block(mut mixer, 3)? == [0.5, 0.5, 0.25, 0.25, 0.0, 0.0]
+    mixer.set_listener(.{ position: .{ x: 2.0 } }, 0)?
+    assert block(mut mixer, 1)? == [1.0, 0.0]
+}
+
+test "invalid spatial updates leave prior gains and playback intact" {
+    let mixer = Mixer.new(.{}, 1)?
+    let id = add_mono(mut mixer, [1.0])?
+    let v = mixer.play(id, .{ looping: true })?
+    mixer.place(v, .{ position: .{ x: 1.0 } }, 0)?
+    let nan = std.f32.from_bits(0x7fc00000)
+    assert (try mixer.set_listener(.{ forward: .{ y: 1.0 } }, 0)) is .Err(.InvalidListener)
+    assert (try mixer.set_listener(.{ speed_of_sound: 0.0 }, 1)) is .Err(.InvalidListener)
+    assert (try mixer.place(v, .{ min_distance: 0.0 }, 0)) is .Err(.InvalidEmitter)
+    assert (try mixer.place(v, .{ velocity: .{ x: nan } }, 1)) is .Err(.InvalidEmitter)
+    assert (try mixer.place(v, .{ cone: .{ inner: 2.0, outer: 1.0 } }, 0)) is .Err(.InvalidEmitter)
+    assert block(mut mixer, 1)? == [0.2, 1.0]
+    let other = Mixer.new(.{ channels: 3 }, 1)?
+    let clip = add_mono(mut other, [0.5])?
+    let voice = other.play(clip, .{})?
+    assert (try other.place(voice, .{}, 0)) is .Err(.InvalidLayout)
+    assert block(mut other, 1)? == [0.5, 0.5, 0.5]
+}

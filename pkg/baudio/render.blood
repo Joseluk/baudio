@@ -5,9 +5,13 @@ namespace baudio
 // The full step, including the maximum u32 sample rate, fits comfortably in u64.
 priv const PITCH_SCALE: u64 = 1048576
 
-priv fn pitch_step(sample_rate: u32, pitch: f32) -> u64 fails { Error } {
+priv fn check_pitch(pitch: f32) fails { Error } {
     if !pitch.is_finite() || pitch < 0.00390625 || pitch > 256.0 { fail .InvalidPitch }
-    sample_rate.to_u64() * (pitch * PITCH_SCALE.to_f32()).round().to_u64()
+}
+
+priv fn source_step(sample_rate: u32, pitch: f32, doppler: f32) -> u64 {
+    let ratio = (pitch * doppler).clamp(0.00390625, 256.0)
+    sample_rate.to_u64() * (ratio * PITCH_SCALE.to_f32()).round().to_u64()
 }
 
 @inline
@@ -39,20 +43,22 @@ priv fn render_voice(mut voice: Voice, clip: Clip, format: Format, mut output: [
         if channels == 2 {
             let left = read_sample(samples, a, b, t) * gain
             let right = if inputs == 1 { left } else { read_sample(samples, a + 1, b + 1, t) * gain }
-            let pair = stereo(voice.pan, left, right)
+            let pair = stereo(voice.pan, left * channel_level(voice.space, 0), right * channel_level(voice.space, 1))
             output[out] += pair.0 * voice.volume
             output[out + 1] += pair.1 * voice.volume
         } else if channels == 1 && inputs > 1 {
             let sum = 0.0f32
             for c in 0..inputs { sum += read_sample(samples, a + c, b + c, t) }
-            output[out] += (sum / inputs.to_f32()) * gain * voice.volume
+            output[out] += (sum / inputs.to_f32()) * gain * channel_level(voice.space, 0) * voice.volume
         } else {
             for c in 0..channels {
                 let src = if inputs == 1 { 0 } else { c }
-                output[out + c] += read_sample(samples, a + src, b + src, t) * gain * voice.volume
+                let sample = read_sample(samples, a + src, b + src, t) * gain
+                output[out + c] += sample * channel_level(voice.space, c) * voice.volume
             }
         }
 
+        if voice.space.frame < voice.space.frames { voice.space.frame += 1 }
         let time = voice.fraction + voice.step
         voice.frame += time / period
         voice.fraction = time % period

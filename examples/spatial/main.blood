@@ -1,0 +1,15 @@
+/// Print the response to an impulse at five points in front of a listener.
+namespace spatial
+
+pub fn main() needs { std.sys.Stdio } fails { baudio.Error, std.sys.IoError } {
+    let mixer = baudio.Mixer.new(.{}, 1)?
+    let pulse = mixer.add(baudio.Clip.new(.{ channels: 1 }, [1.0])?)?
+    let storage = Vec.filled(2, 0.0f32)
+    for x in [-2.0f32, -1.0, 0.0, 1.0, 2.0] {
+        let voice = mixer.play(pulse, .{})?
+        mixer.place(voice, .{ position: .{ x, z: -1.0 } }, 0)?
+        let frame = storage.view_of_mut()
+        mixer.render(mut frame)?
+        std.sys.Stdio.write_out("x=$x left=${frame[0]} right=${frame[1]}\n")?
+    }
+}

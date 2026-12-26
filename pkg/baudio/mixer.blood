@@ -41,6 +41,9 @@ priv struct Voice {
     priv frame: u64 = 0
     priv fraction: u64 = 0
     priv step: u64 = 0
+    priv pitch: f32 = 1.0
+    priv emitter: Option<Emitter> = .None
+    priv space: SpeakerRamp = .{}
     priv delay: u64 = 0
     priv volume: f32 = 1.0
     priv pan: Pan = .{}
@@ -54,6 +57,7 @@ pub struct Mixer {
     priv voices: Vec<Voice>
     priv buses: Vec<Bus>
     priv scratch: Vec<f32>
+    priv listener: Listener = .{}
 }
 
 /// Allocate a bounded pool. Adding and removing clips are setup operations.
@@ -115,12 +119,13 @@ pub fn Mixer.play(mut mixer: Mixer, id: ClipId, options: Options) -> VoiceId fai
     check_gain(options.volume)?
     check_fade(options.fade)?
     let pan = panner(options.pan, options.mode)?
-    let step = pitch_step(clip.format.sample_rate, options.pitch)?
+    check_pitch(options.pitch)?
+    let step = source_step(clip.format.sample_rate, options.pitch, 1.0)
     for i in 0..mixer.voices.len() {
         if !mixer.voices[i].active {
             let generation = mixer.voices[i].generation.wrapping_add(1)
             mixer.voices[i] = Voice {
-                source, generation, step, pan, bus, active: true,
+                source, generation, step, pan, bus, active: true, pitch: options.pitch,
                 volume: options.volume, fader: Fader { curve: options.fade },
                 looping: options.looping, delay: options.delay
             }
@@ -176,7 +181,9 @@ pub fn Mixer.fade_to(mut mixer: Mixer, id: VoiceId, end: f32, frames: u32) fails
 pub fn Mixer.set_pitch(mut mixer: Mixer, id: VoiceId, pitch: f32) fails { Error } {
     let i = voice_index(mixer, id)?
     let .Some(clip) = mixer.sources[mixer.voices[i].source].clip else { fail .UnknownClip }
-    mixer.voices[i].step = pitch_step(clip.format.sample_rate, pitch)?
+    check_pitch(pitch)?
+    mixer.voices[i].pitch = pitch
+    mixer.voices[i].step = source_step(clip.format.sample_rate, pitch, mixer.voices[i].space.doppler)
 }
 
 /// The integer source frame of the next sample, before interpolation.

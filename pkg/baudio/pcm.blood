@@ -18,6 +18,9 @@ pub enum Error {
     UnknownVoice
     UnknownBus
     BusLimit
+    InvalidEmitter
+    InvalidListener
+    InvalidLayout
     InvalidFrame
 }
 

@@ -40,7 +40,9 @@ Experimental. The public API can change.
 
 - Multiple voices share PCM clips. Each has a cursor, gain, stereo pan, pitch, delay, loop and linear fade.
 - Nested buses control groups and the master. Blocks can have any whole number of frames.
-- Spatial audio, file formats and device adapters are the next steps.
+- [Spatial voices](docs/spatial.md) follow a listener with distance and angular attenuation,
+  speaker gains and Doppler shift.
+- File formats and device adapters are the next steps.
 
 ## Check the samples
 

@@ -7,7 +7,9 @@ The [MIT license](LICENSE) covers original work in baudio. The following notice 
 [miniaudio 0.11.26](https://github.com/mackron/miniaudio/tree/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6)
 by David Reid is used under the MIT No Attribution option. The float mixing, stereo balance and pan,
 and linear ramp calculations in `pkg/baudio` adapt `ma_mix_pcm_frames_f32`, `ma_panner`,
-`ma_fader` and `ma_mix_f32_fast` from that revision of `miniaudio.h`. The test program in
+`ma_fader` and `ma_mix_f32_fast` from that revision of `miniaudio.h`.
+The models in `pkg/baudio/spatial` adapt the attenuation, speaker vectors, cone gain and
+Doppler calculations of `ma_spatializer`. The test program in
 `tools/reference` calls the original implementation separately. The header is downloaded only for comparison.
 
 ```text
