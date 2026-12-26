@@ -31,6 +31,12 @@ priv struct Fader {
     priv frame: u32 = 0
 }
 
+priv fn retarget(mut fader: Fader, end: f32, frames: u32) fails { Error } {
+    check_gain(end)?
+    let start = fader.curve.gain(fader.frame)
+    fader = Fader { curve: Fade { start, end, frames } }
+}
+
 @inline
 priv fn next_gain(mut fader: Fader) -> f32 {
     if fader.frame == fader.curve.frames { return fader.curve.end }

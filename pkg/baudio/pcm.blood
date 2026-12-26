@@ -16,6 +16,8 @@ pub enum Error {
     UnknownClip
     ClipInUse
     UnknownVoice
+    UnknownBus
+    BusLimit
     InvalidFrame
 }
 

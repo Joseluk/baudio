@@ -1,0 +1,75 @@
+namespace baudio
+
+test "bus gains multiply after summation and routing changes take effect next block" {
+    let mixer = Mixer.new(.{ channels: 1 }, 3)?
+    let master = BusId.master()
+    let group = mixer.add_bus(master)?
+    let child = mixer.add_bus(group)?
+    let id = add_mono(mut mixer, [1.0])?
+    let v = mixer.play(id, .{ bus: child, looping: true })?
+    let _ = mixer.play(id, .{ bus: group, looping: true })?
+    let _ = mixer.play(id, .{ looping: true })?
+    mixer.set_bus_volume(master, 0.125)?
+    mixer.set_bus_volume(group, 0.5)?
+    mixer.set_bus_volume(child, 2.0)?
+    assert block(mut mixer, 1)? == [0.3125]
+    mixer.route(v, master)?
+    assert block(mut mixer, 1)? == [0.3125]
+    mixer.set_bus_volume(group, 0.0)?
+    assert block(mut mixer, 1)? == [0.25]
+    mixer.route(v, child)?
+    assert block(mut mixer, 1)? == [0.125]
+}
+
+test "pausing an ancestor freezes its descendants and preserves independent pauses" {
+    let mixer = Mixer.new(.{ channels: 1 }, 1)?
+    let master = BusId.master()
+    let parent = mixer.add_bus(master)?
+    mixer.set_bus_paused(parent, true)?
+    let child = mixer.add_bus(parent)?
+    let clip = add_mono(mut mixer, [1.0, 0.5])?
+    let v = mixer.play(clip, .{ bus: child })?
+    mixer.fade_bus_to(child, 0.0, 2)?
+    assert block(mut mixer, 6)? == Vec.filled(6, 0.0f32)
+    assert mixer.position(v)? == 0
+    mixer.set_bus_paused(child, true)?
+    mixer.set_bus_paused(parent, false)?
+    assert block(mut mixer, 1)? == [0.0]
+    mixer.set_bus_paused(child, false)?
+    assert block(mut mixer, 1)? == [1.0]
+    mixer.set_bus_paused(master, true)?
+    assert block(mut mixer, 1)? == [0.0]
+    mixer.set_bus_paused(master, false)?
+    assert block(mut mixer, 1)? == [0.25]
+    assert !mixer.is_active(v)
+}
+
+test "a long bus fade spans internal blocks and no scratch leaks into a short tail" {
+    let mixer = Mixer.new(.{}, 1)?
+    let bus = mixer.add_bus(BusId.master())?
+    let id = add_mono(mut mixer, [1.0])?
+    let v = mixer.play(id, .{ bus, looping: true })?
+    mixer.fade_bus_to(bus, 0.0, 512)?
+    mixer.fade_bus_to(BusId.master(), 0.5, 256)?
+    let pcm = block(mut mixer, 273)?
+    for i in 0..273 {
+        let expected = (1.0 - i.to_f32() / 512.0) * (1.0 - std.num.min(i, 256).to_f32() / 512.0)
+        assert pcm[2 * i] == expected && pcm[2 * i + 1] == expected
+    }
+    mixer.stop(v)?
+    assert block(mut mixer, 279)? == Vec.filled(558, 0.0f32)
+}
+
+test "bus limits and invalid handles are recoverable" {
+    let first = Mixer.new(.{}, 1)?
+    let second = Mixer.new(.{}, 1)?
+    let far = first.add_bus(BusId.master())?
+    assert (try second.add_bus(far)) is .Err(.UnknownBus)
+    let id = add_mono(mut second, [1.0])?
+    assert (try second.play(id, .{ bus: far })) is .Err(.UnknownBus)
+    let v = second.play(id, .{})?
+    assert (try second.route(v, far)) is .Err(.UnknownBus)
+    assert (try second.set_bus_volume(BusId.master(), -1.0)) is .Err(.InvalidGain)
+    for _ in 1..255 { let _ = first.add_bus(BusId.master())? }
+    assert (try first.add_bus(BusId.master())) is .Err(.BusLimit)
+}

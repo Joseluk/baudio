@@ -17,7 +17,7 @@ priv fn read_sample(samples: [f32], a: u64, b: u64, t: f32) -> f32 {
 }
 
 // Once a voice reaches the last frame, interpolate toward the loop start or hold the last sample.
-priv fn render_voice(mut voice: Voice, clip: Clip, format: Format, mut output: [f32], frames: u64) {
+priv fn render_voice(mut voice: Voice, clip: Clip, format: Format, mut output: [f32], base: u64, frames: u64) {
     let skip = std.num.min(voice.delay, frames)
     voice.delay -= skip
     if skip == frames { return }
@@ -34,7 +34,7 @@ priv fn render_voice(mut voice: Voice, clip: Clip, format: Format, mut output: [
         let b = next * inputs
         let t = voice.fraction.to_f32() / period.to_f32()
         let gain = next_gain(mut voice.fader)
-        let out = i * channels
+        let out = base + i * channels
 
         if channels == 2 {
             let left = read_sample(samples, a, b, t) * gain
@@ -72,11 +72,25 @@ pub fn Mixer.render(mut mixer: Mixer, mut output: [f32]) fails { Error } {
     let frames = mixer.format.frames(output.len())?
     if frames == 0 { return }
     std.slice.fill(mut output, 0.0)
-    for voice in mut mixer.voices {
-        if voice.active && !voice.paused {
+    if mixer.buses[0].paused { return }
+    let channels = mixer.format.channels
+    let stride = BUS_FRAMES * channels
+    let scratch = mixer.scratch.view_of_mut()
+    let first = 0u64
+    while first < frames {
+        let count = if mixer.buses.len() == 1 { frames } else { std.num.min(BUS_FRAMES, frames - first) }
+        let base = first * channels
+        for voice in mut mixer.voices {
+            if !voice.active || voice.paused || mixer.buses[voice.bus].blocked { continue }
             if mixer.sources[voice.source].clip is .Some(clip) {
-                render_voice(mut voice, clip, mixer.format, mut output, frames)
+                if voice.bus == 0 {
+                    render_voice(mut voice, clip, mixer.format, mut output, base, count)
+                } else {
+                    render_voice(mut voice, clip, mixer.format, mut scratch, (voice.bus - 1) * stride, count)
+                }
             }
         }
+        drain_buses(mut mixer.buses, mut scratch, mut output, base, channels, count)
+        first += count
     }
 }
