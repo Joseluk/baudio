@@ -1,0 +1,131 @@
+/// A tiny, synthetic Vorbis stream. One active block of deterministic noise,
+/// silent neighbors, two block sizes and an exact-multiple-of-255 comment.
+namespace baudio.vorbis
+
+priv struct Writer {
+    priv bytes: Vec<u8>
+    priv at: u64 = 0
+}
+
+priv fn Writer.put(mut w: Writer, value: u64, n: u64) {
+    for i in 0..n {
+        if w.at % 8 == 0 { w.bytes.push(0) }
+        let bit_value = (value >> i) & 1
+        w.bytes[w.at / 8] |= (bit_value << (w.at % 8)).to_u8()
+        w.at += 1
+    }
+}
+
+priv fn fixture_setup(channels: u64) -> Vec<u8> {
+    let w = Writer { bytes: [] }
+    w.put(1, 8) // two books
+    for entries in [1u64, 2] {
+        w.put(0x564342, 24)
+        w.put(1, 16)
+        w.put(entries, 24)
+        w.put(1, 1) // ordered, one-bit codes
+        w.put(0, 5)
+        w.put(entries, entries)
+        w.put(entries - 1, 4)
+    }
+    // Lookup 1 with two values, -1/64 and +1/64.
+    w.put(0x80000001 | (782 << 21), 32)
+    w.put(1 | (783 << 21), 32)
+    w.put(0, 5)
+    w.put(2, 2)
+    w.put(0, 22) // time
+    w.put(0, 6)
+    w.put(1, 16) // floor 1, no interior points
+    w.put(0, 7)
+    w.put(5, 4)
+    w.put(0, 6)
+    w.put(channels, 16) // residue 1 (mono) or 2 (interleaved)
+    w.put(0, 24)
+    w.put(32 * channels, 24)
+    w.put(32 * channels - 1, 24)
+    w.put(0, 14) // one class using book zero
+    w.put(1, 4) // pass zero only
+    w.put(1, 8) // vector book
+    w.put(0, 23) // one mapping, one submap
+    w.put(channels - 1, 1)
+    if channels == 2 {
+        w.put(0, 8) // one coupling step
+        w.put(0, 1)
+        w.put(1, 1)
+    }
+    w.put(0, 26)
+    w.put(1, 6) // short and long modes
+    for long in [0u64, 1] {
+        w.put(long, 1)
+        w.put(0, 40)
+    }
+    w.put(1, 1)
+    let out = std.bytes.Bytes.new()
+    out.push_byte(5)
+    out.push_str("vorbis")
+    out.push_bytes(w.bytes)
+    out.into_vec()
+}
+
+priv fn noise_code(seed: u64) -> u64 { (seed * 48271) % 2147483647 }
+
+priv fn noise_packet(channels: u64) -> Vec<u8> {
+    let w = Writer { bytes: [] }
+    w.put(0, 2)
+    for _ in 0..channels { w.put(0x1ffff, 17) } // full-scale constant floor
+    w.put(0, 1)
+    let seed = 41u64
+    for _ in 0..32 * channels {
+        seed = noise_code(seed)
+        w.put(seed % 2, 1)
+    }
+    move w.bytes
+}
+
+priv fn page(mut out: std.bytes.Bytes, seq: u32, flags: u8, granule: u64, laces: [u8], body: [u8]) {
+    let start = out.len()
+    out.push_str("OggS")
+    out.push_byte(0)
+    out.push_byte(flags)
+    out.push_u64_le(granule)
+    out.push_u32_le(42)
+    out.push_u32_le(seq)
+    out.push_u32_le(0)
+    out.push_byte(laces.len().to_u8())
+    out.push_bytes(laces)
+    out.push_bytes(body)
+    let crc = checksum(out.view_of()[start..])
+    out.put_u32_le(start + 22, crc)
+}
+
+priv fn fixture(channels: u64, granule: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let id = std.bytes.Bytes.new()
+    id.push_byte(1)
+    id.push_str("vorbis")
+    id.push_u32_le(0)
+    id.push_byte(channels.to_u8())
+    id.push_u32_le(32000)
+    id.resize(28, 0)
+    id.push_byte(0x76)
+    id.push_byte(1)
+    page(mut out, 0, 2, 0, [30], id)
+    let comment = std.bytes.Bytes.new()
+    comment.push_byte(3)
+    comment.push_str("vorbis")
+    comment.push_u32_le(239)
+    comment.resize(250, 65)
+    comment.push_u32_le(0)
+    comment.push_byte(1)
+    page(mut out, 1, 0, std.u64.MAX, [255], comment)
+    let setup_packet = fixture_setup(channels)
+    page(mut out, 2, 1, 0, [0, setup_packet.len().to_u8()], setup_packet)
+    let noise = noise_packet(channels)
+    let audio = std.bytes.Bytes.new()
+    audio.push_byte(0)
+    audio.push_bytes(noise)
+    audio.push_byte(2)
+    audio.push_byte(0)
+    page(mut out, 3, 4, granule, [1, noise.len().to_u8(), 1, 1], audio)
+    out.into_vec()
+}

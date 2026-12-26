@@ -1,0 +1,25 @@
+namespace baudio.vorbis
+
+test "FFT inverse matches a direct cosine sum for aperiodic coefficients" {
+    for n in [64u64, 256, 2048, 8192] {
+        let p = plan(n)
+        let work = Vec.filled(n / 4, Complex {})
+        let spectrum = Vec.filled(n / 2, 0.0f32)
+        let block = Vec.filled(n, 0.0f32)
+        let seed = 41u64
+        for i in 0..n / 2 {
+            seed = (seed * 48271) % 2147483647
+            spectrum[i] = seed.to_f32() / 2147483647.0 - 0.5
+        }
+        let tmp = work.view_of_mut()
+        let dst = block.view_of_mut()
+        inverse(p, spectrum, 0, mut tmp, mut dst)
+        for sample in 0..64 {
+            let j = sample * (n / 64)
+            let phase = 2.0 * PI / n.to_f64() * (j.to_f64() + 0.5 + n.to_f64() / 4.0)
+            let sum = 0.0f64
+            for k in 0..n / 2 { sum += spectrum[k].to_f64() * (phase * (k.to_f64() + 0.5)).cos() }
+            assert (sum - dst[j].to_f64()).abs() < 0.00001
+        }
+    }
+}

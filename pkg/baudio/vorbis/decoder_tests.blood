@@ -1,0 +1,109 @@
+namespace baudio.vorbis
+
+// Independent synthesis oracle. With equal absolute magnitude and angle,
+// the sign of the angle selects the nonzero channel at each frequency.
+priv fn expected_noise(frame: u64, channel: u64, channels: u64) -> f64 {
+    if frame >= 64 { return 0.0 }
+    let seed = 41u64
+    let sum = 0.0f64
+    for bin in 0..32 {
+        seed = noise_code(seed)
+        let value = if seed % 2 == 0 { -0.015625f64 } else { 0.015625f64 }
+        if channels == 2 {
+            seed = noise_code(seed)
+            if channel == seed % 2 { continue }
+        }
+        let angle = PI / 32.0 * (frame.to_f64() + 16.5) * (bin.to_f64() + 0.5)
+        sum += value * angle.cos()
+    }
+    let sine = (PI / 64.0 * (frame.to_f64() + 0.5)).sin()
+    sum * (PI / 2.0 * sine * sine).sin()
+}
+
+test "decode mono and coupled stereo noise with exact final trimming and sample budgets" {
+    for channels in [1u64, 2] {
+        let data = fixture(channels, 113)
+        let bytes = 113 * 4 * channels
+        assert (try decode(data, bytes - 1)) is .Err(.TooLarge)
+        let clip = decode(data, bytes)?
+        assert clip.frames() == 113 && clip.format().channels == channels
+        assert clip.format().sample_rate == 32000
+        let peak = 0.0f64
+        for i in 0..113 {
+            for c in 0..channels {
+                let x = clip.samples()[i * channels + c].to_f64()
+                assert (x - expected_noise(i, c, channels)).abs() < 0.000001
+                peak = std.num.max(peak, x.abs())
+            }
+        }
+        assert peak > 0.01
+    }
+}
+
+test "arbitrary stereo reads cross both window transitions and preserve the tail" {
+    let data = fixture(2, 113)
+    let decoder = Decoder.open(data)?
+    assert decoder.frames() == 113 && decoder.format().channels == 2
+    let clip = decode(data, std.u64.MAX)?
+    let storage = Vec.filled(260, 5.0f32)
+    let dst = storage.view_of_mut()
+    assert (try decoder.read_into(mut dst[..1])) is .Err(.PartialFrame)
+    let at = 0u64
+    for n in [0u64, 1, 17, 15, 2, 41, 54] {
+        let done = decoder.read_into(mut dst[at * 2..(at + n) * 2])?
+        assert done == std.num.min(n, 113 - at)
+        at += done
+    }
+    assert at == 113
+    assert decoder.read_into(mut dst)? == 0
+    for i in 0..226 { assert dst[i] == clip.samples()[i] }
+    for i in 226..260 { assert dst[i] == 5.0 }
+}
+
+test "reject every truncated prefix, bad CRCs, bad timing and trailing links" {
+    let data = fixture(1, 128)
+    assert decode(data, 512)?.frames() == 128
+    for n in 0..data.len() {
+        assert (try decode(data.view_of()[..n], 512)) is .Err(_)
+    }
+    for n in [0u64, 79, 129, std.u64.MAX] {
+        let bad = fixture(1, n)
+        assert (try decode(bad, std.u64.MAX)) is .Err(.InvalidGranule)
+    }
+    let full_trim = fixture(1, 80)
+    assert decode(full_trim, 320)?.frames() == 80
+    data.push(0)
+    assert (try decode(data, 512)) is .Err(.UnsupportedStream)
+    data[29] = 0
+    assert (try decode(data, 512)) is .Err(.BadChecksum)
+}
+
+priv fn repair(mut data: Vec<u8>, start: u64, end: u64) {
+    let crc = checksum(data.view_of()[start..end])
+    data.put_u32_le(start + 22, crc)
+}
+
+test "reject invalid channels, block sizes, comment lengths, page flags and transitions" {
+    let data = fixture(1, 113)
+    data[39] = 3
+    repair(mut data, 0, 58)
+    assert (try decode(data, 512)) is .Err(.UnsupportedChannels)
+    data[39] = 1
+    data[56] = 0x67
+    repair(mut data, 0, 58)
+    assert (try decode(data, 512)) is .Err(.InvalidHeader)
+    data[56] = 0x76
+    repair(mut data, 0, 58)
+    data.put_u32_le(58 + 28 + 7, std.u32.MAX)
+    repair(mut data, 58, 341)
+    assert (try decode(data, 512)) is .Err(.Truncated)
+    let bad = fixture(1, 113)
+    bad[341 + 5] = 0
+    assert (try decode(bad, 512)) is .Err(.InvalidPage)
+    let transition = fixture(1, 113)
+    let end = transition.len()
+    let page_start = end - 34 - noise_packet(1).len()
+    transition[end - 2] = 6
+    repair(mut transition, page_start, end)
+    assert (try decode(transition, 512)) is .Err(.InvalidPacket)
+}
