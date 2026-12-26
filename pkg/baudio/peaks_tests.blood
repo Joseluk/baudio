@@ -1,0 +1,35 @@
+namespace baudio
+
+test "opposite finite peaks interpolate to silence at half speed" {
+    let mix = Mixer.new(.{ channels: 1 }, 1)?
+    let high = std.f32.MAX
+    let id = add_mono(mut mix, [high, -high])?
+    let _ = mix.play(id, .{ pitch: 0.5 })?
+    let samples = block(mut mix, 4)?
+    assert samples[0] == high
+    assert samples[1] == 0.0
+    assert samples[2] == -high
+    assert samples[3] == -high
+}
+
+test "a zero fade stays silent when the block straddles the end of the ramp" {
+    let mix = Mixer.new(.{ channels: 1 }, 1)?
+    let high = std.f32.MAX
+    let id = add_mono(mut mix, [high, -high])?
+    let options = Options { pitch: 0.5, fade: .{ start: 0.0, end: 0.0, frames: 1 } }
+    let _ = mix.play(id, options)?
+    let whole = block(mut mix, 4)?
+    let _ = mix.play(id, options)?
+    assert block(mut mix, 1)? == [0.0]
+    assert block(mut mix, 3)? == [0.0, 0.0, 0.0]
+    assert whole == [0.0, 0.0, 0.0, 0.0]
+}
+
+test "downmixing equal finite channels preserves the common sample" {
+    let mix = Mixer.new(.{ channels: 1 }, 1)?
+    let high = std.f32.MAX
+    let id = mix.add(Clip.new(.{}, [high, high])?)?
+    let _ = mix.play(id, .{})?
+    let samples = block(mut mix, 1)?
+    assert samples[0] == high
+}

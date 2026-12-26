@@ -100,7 +100,10 @@ alias. It has different delay and filtering from miniaudio's default resampler.
 
 For rate conversion of a continuous stream, construct `Resampler.new(input_format, output_rate)`
 once. Its four-pole Butterworth filter runs before downsampling or after upsampling, matching
-miniaudio's default linear resampler. Rates can differ by up to 256 times. The channel count stays
+the order and cutoff of miniaudio's default linear resampler. The filter uses two pairs of
+double-precision trapezoidal integrators. This avoids unstable rounding of single-precision
+feedback coefficients near Nyquist, especially for rates only a few hertz apart. The result
+can differ slightly from miniaudio's direct-form arithmetic. Rates can differ by up to 256 times. The channel count stays
 fixed and each channel has independent history. Use this converter in front of a queue, or for
 offline preparation of clips. It is separate from the per-voice pitch control.
 
@@ -120,6 +123,11 @@ more frames from history alone. A partial input or output frame fails before any
 as do non-finite samples in the consumed prefix. Unwritten output stays untouched.
 The history starts with one silent input frame, even at equal rates. Feed explicit zeros at the
 end if the delayed samples or filter tail matter. `reset` clears the clock and filter state.
+
+Run `blood run --release rate_check.main` to test 120 closely spaced rate pairs. Each
+case sends one unit impulse and then zeros, and checks all 524,288 output frames for finite
+samples, the input frame count, the peak and the maximum magnitude over the final 16,384 frames.
+The [driver](../examples/rate-check/main.blood) uses no audio device.
 
 ## Buses
 

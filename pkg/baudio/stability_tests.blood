@@ -1,0 +1,54 @@
+namespace baudio
+
+// Feed one impulse and then silence for 96,000 output frames in callback-sized blocks.
+priv fn impulse_tail(rate: u32) -> f32 fails { Error } {
+    let r = Resampler.new(.{ channels: 1, sample_rate: 48000 }, rate)?
+    let input = Vec.filled(257, 0.0f32)
+    input[0] = 1.0
+    let output = Vec.filled(256, 0.0f32)
+    let dst = output.view_of_mut()
+    for _ in 0..375 {
+        let need = r.required_input_frames(256)
+        let progress = r.process(input.view_of()[..need], mut dst)?
+        assert progress == Progress { consumed: need, written: 256 }
+        input[0] = 0.0
+    }
+    output[255]
+}
+
+test "a small rate increase keeps the tail of a single impulse bounded" {
+    assert impulse_tail(48001)?.abs() < 0.0001
+    assert impulse_tail(48002)?.abs() < 0.0001
+}
+
+test "a small rate decrease keeps the tail of a single impulse bounded" {
+    assert impulse_tail(47999)?.abs() < 0.0001
+    assert impulse_tail(47997)?.abs() < 0.0001
+}
+
+test "a filter at the nearest representable rates stays finite on a sustained input" {
+    let rate = std.u32.MAX
+    for pair in [(rate, rate - 1), (rate - 1, rate)] {
+        let r = Resampler.new(.{ channels: 1, sample_rate: pair.0 }, pair.1)?
+        let src = Vec.filled(258, 0.5f32)
+        let buf = Vec.filled(256, 9.0f32)
+        let out = buf.view_of_mut()
+        for _ in 0..256 {
+            let need = r.required_input_frames(256)
+            let done = r.process(src.view_of()[..need], mut out)?
+            assert done.written == 256 && done.consumed == need
+            for value in out { assert value.is_finite() && value.abs() <= 0.50001 }
+        }
+    }
+}
+
+test "equal rates delay finite PCM by one frame even across opposite peaks" {
+    let r = Resampler.new(.{ channels: 1 }, 48000)?
+    let high = std.f32.MAX
+    let dst: [f32; 3] = [9.0, 9.0, 9.0]
+    let progress = r.process([high, -high, 0.0], mut dst)?
+    assert progress == Progress { consumed: 3, written: 3 }
+    assert dst[0] == 0.0
+    assert dst[1] == high
+    assert dst[2] == -high
+}

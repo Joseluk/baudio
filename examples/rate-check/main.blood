@@ -1,0 +1,49 @@
+/// Long impulse responses at near-equal rates. No audio device or external data.
+namespace rate_check
+
+@derive(Copy, Show)
+priv enum Error { UnexpectedFrameCount, NonFinite, Unstable }
+
+priv fn measure(input_rate: u32, output_rate: u32) -> (f32, f32) fails { baudio.Error, Error } {
+    let r = baudio.Resampler.new(.{ channels: 1, sample_rate: input_rate }, output_rate)?
+    let input = Vec.filled(1026, 0.0f32)
+    let storage = Vec.filled(1024, 0.0f32)
+    let output = storage.view_of_mut()
+    let consumed = 0u64
+    let peak = 0.0f32
+    let tail = 0.0f32
+    input[0] = 1.0
+    for block in 0..512 {
+        let need = r.required_input_frames(1024)
+        if need > input.len() { fail .UnexpectedFrameCount }
+        let done = r.process(input.view_of()[..need], mut output)?
+        if done.consumed != need || done.written != 1024 { fail .UnexpectedFrameCount }
+        consumed += done.consumed
+        input[0] = 0.0
+        for x in output {
+            if !x.is_finite() { fail .NonFinite }
+            peak = peak.max(x.abs())
+            if block >= 496 { tail = tail.max(x.abs()) }
+        }
+    }
+    let expected = 1 + 524287 * input_rate.to_u64() / output_rate.to_u64()
+    if consumed != expected { fail .UnexpectedFrameCount }
+    (peak, tail)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { baudio.Error, Error, std.sys.IoError } {
+    let worst = 0.0f32
+    let cases = 0u64
+    for rate in [8000u32, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 192000] {
+        for delta in 1u32..7 {
+            for target in [rate - delta, rate + delta] {
+                let result = measure(rate, target)?
+                std.sys.Stdio.write_out("$rate -> $target Hz  peak ${result.0}  tail ${result.1}\n")?
+                if result.0 < 0.9 || result.0 > 1.001 || result.1 > 0.00001 { fail .Unstable }
+                worst = worst.max(result.1)
+                cases += 1
+            }
+        }
+    }
+    std.sys.Stdio.write_out("PASS $cases pairs of 524288 output frames, maximum final 16384-frame tail $worst\n")?
+}

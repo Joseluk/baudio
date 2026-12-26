@@ -16,7 +16,13 @@ priv fn check_fade(fade: Fade) fails { Error } {
 }
 
 @inline
-priv fn interpolate(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+priv fn interpolate(a: f32, b: f32, t: f32) -> f32 {
+    if t == 0.0 { return a }
+    if t == 1.0 { return b }
+    let delta = b - a
+    if !delta.is_finite() { return a * (1.0 - t) + b * t }
+    a + delta * t
+}
 
 @inline
 pub fn Fade.gain(fade: Fade, frame: u32) -> f32 {

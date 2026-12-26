@@ -31,6 +31,8 @@ jobs:
       - run: blood check
       - run: blood lint
       - run: blood test --release
+      - name: Check long impulse tails near equal sample rates
+        run: blood run --release rate_check.main
       - name: Compare offline samples with miniaudio
         run: |
           python3 -m unittest discover -s tools -p 'test_compare.py'

@@ -12,8 +12,8 @@ The models in `pkg/baudio/spatial` adapt the attenuation, speaker vectors, cone 
 Doppler calculations of `ma_spatializer`. The scaling and truncation rules in
 `pkg/baudio/encoding.blood` follow the scalar `ma_pcm_*_to_f32__reference` and
 `ma_pcm_f32_to_*__reference` functions with no dither. `pkg/baudio/resampler.blood`
-adapts the clock and low-pass stages of `ma_linear_resampler`, `ma_lpf`, `ma_lpf2` and
-`ma_biquad`. The layouts and weights in `pkg/baudio/channels.blood` and
+adapts the clock of `ma_linear_resampler` and the Butterworth response of `ma_lpf` and
+`ma_lpf2`, using a different numerical filter structure. The layouts and weights in `pkg/baudio/channels.blood` and
 `pkg/baudio/spatial/speakers.blood` adapt `ma_channel_converter`, the Microsoft channel
 map and `ma_calculate_channel_position_rectangular_weight`. The test programs in
 `tools/reference` call the original implementation separately,

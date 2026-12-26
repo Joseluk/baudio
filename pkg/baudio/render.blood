@@ -33,9 +33,10 @@ priv fn mix_frame(mut voice: Voice, samples: [f32], inputs: u64, a: u64, b: u64,
         output[out] += pair.0 * voice.volume
         output[out + 1] += pair.1 * voice.volume
     } else if channels == 1 && inputs > 1 {
-        let sum = 0.0f32
-        for c in 0..inputs { sum += read_sample(samples, a + c, b + c, t) }
-        output[out] += (sum / inputs.to_f32()) * gain * channel_level(voice.space, 0) * voice.volume
+        let sum = 0.0f64
+        for c in 0..inputs { sum += read_sample(samples, a + c, b + c, t).to_f64() }
+        let mono = (sum / inputs.to_f64()).to_f32()
+        output[out] += mono * gain * channel_level(voice.space, 0) * voice.volume
     } else {
         for c in 0..channels {
             let src = if inputs == 1 { 0 } else { c }

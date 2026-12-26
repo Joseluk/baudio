@@ -4,16 +4,15 @@ namespace baudio
 
 @derive(Copy)
 priv struct Coefficients {
-    priv b0: f32
-    priv b1: f32
-    priv a1: f32
-    priv a2: f32
+    priv a: f64
+    priv b: f64
+    priv c: f64
 }
 
 @derive(Copy)
 priv struct Delay {
-    priv first: f32 = 0.0
-    priv second: f32 = 0.0
+    priv first: f64 = 0.0
+    priv second: f64 = 0.0
 }
 
 @derive(Copy)
@@ -43,14 +42,13 @@ pub struct Resampler {
 }
 
 priv fn coefficients(omega: f64, angle: f64) -> Coefficients {
-    let c = omega.cos()
-    let alpha = omega.sin() * angle.cos()
-    let a0 = 1.0 + alpha
-    let b1 = (1.0 - c) / a0
-    Coefficients {
-        b0: (0.5 * b1).to_f32(), b1: b1.to_f32(),
-        a1: (-2.0 * c / a0).to_f32(), a2: ((1.0 - alpha) / a0).to_f32()
-    }
+    // Two trapezoidal integrators realize each Butterworth section. Express the
+    // tangent in half-angle sines and cosines so the ratio stays well-conditioned
+    // near Nyquist, even for adjacent integer rates.
+    let s = (omega * 0.5).sin()
+    let c = (omega * 0.5).cos()
+    let d = 1.0 + 2.0 * angle.cos() * s * c
+    Coefficients { a: c * c / d, b: s * c / d, c: s * s / d }
 }
 
 /// Construct off the audio thread. The channel count is fixed. Ratios up to 256:1 are supported.
@@ -89,17 +87,20 @@ pub fn Resampler.required_input_frames(r: Resampler, output_frames: u64) -> u64 
 }
 
 @inline
-priv fn biquad(b: Coefficients, mut d: Delay, input: f32) -> f32 {
-    let out = b.b0 * input + d.first
-    d.first = b.b1 * input - b.a1 * out + d.second
-    d.second = b.b0 * input - b.a2 * out
-    out
+priv fn biquad(coef: Coefficients, mut d: Delay, input: f64) -> f64 {
+    let diff = input - d.second
+    let band = coef.a * d.first + coef.b * diff
+    let low = d.second + coef.b * d.first + coef.c * diff
+    d.first = 2.0 * band - d.first
+    d.second = 2.0 * low - d.second
+    low
 }
 
 @inline
 priv fn lowpass(first: Coefficients, second: Coefficients, mut history: History, input: f32) -> f32 {
-    let stage = biquad(first, mut history.low, input)
-    biquad(second, mut history.high, stage)
+    let stage = biquad(first, mut history.low, input.to_f64())
+    let bound = std.f32.MAX.to_f64()
+    biquad(second, mut history.high, stage).clamp(-bound, bound).to_f32()
 }
 
 /// Convert whole interleaved frames. Unwritten output stays untouched. Advance the input
