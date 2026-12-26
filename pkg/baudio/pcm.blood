@@ -1,0 +1,74 @@
+/// Interleaved float PCM. The mixer counts time in frames, never in samples or bytes.
+namespace baudio
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    InvalidFormat
+    PartialFrame
+    EmptyClip
+    InvalidSample
+    InvalidGain
+    InvalidPan
+    InvalidPitch
+    ChannelMismatch
+    InvalidCapacity
+    VoiceLimit
+    UnknownClip
+    ClipInUse
+    UnknownVoice
+    InvalidFrame
+}
+
+/// One sample from each channel makes a frame. Stereo is left, then right.
+@derive(Copy, Eq, Show)
+pub struct Format {
+    pub channels: u64 = 2
+    pub sample_rate: u32 = 48000
+}
+
+/// The channel limit comes from MA_MAX_CHANNELS in miniaudio 0.11.26.
+pub fn Format.validate(format: Format) fails { Error } {
+    if format.channels == 0 || format.channels > 254 || format.sample_rate == 0 {
+        fail .InvalidFormat
+    }
+}
+
+pub fn Format.frames(format: Format, samples: u64) -> u64 fails { Error } {
+    format.validate()?
+    if samples % format.channels != 0 { fail .PartialFrame }
+    samples / format.channels
+}
+
+/// Immutable once loaded. Any number of voices can read the same clip.
+pub struct Clip {
+    priv format: Format
+    priv samples: Vec<f32>
+}
+
+pub fn Clip.new(format: Format, move samples: Vec<f32>) -> Clip fails { Error } {
+    if format.frames(samples.len())? == 0 { fail .EmptyClip }
+    for sample in samples {
+        if !sample.is_finite() { fail .InvalidSample }
+    }
+    Clip { format, samples: move samples }
+}
+
+pub fn Clip.format(clip: Clip) -> Format { clip.format }
+
+pub fn Clip.frames(clip: Clip) -> u64 { clip.samples.len() / clip.format.channels }
+
+pub fn Clip.samples(clip: Clip) -> [f32] { clip.samples.view_of() }
+
+/// Add to the destination with headroom, as in ma_mix_pcm_frames_f32.
+pub fn mix_into(mut output: [f32], input: [f32], volume: f32) fails { Error } {
+    if output.len() != input.len() { fail .PartialFrame }
+    check_gain(volume)?
+    if volume == 0.0 { return }
+    for i in 0..output.len() {
+        output[i] += input[i] * volume
+    }
+}
+
+priv fn check_gain(gain: f32) fails { Error } {
+    if !gain.is_finite() || gain < 0.0 { fail .InvalidGain }
+}

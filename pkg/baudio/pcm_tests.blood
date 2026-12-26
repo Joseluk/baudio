@@ -1,0 +1,35 @@
+namespace baudio
+
+test "formats reject zero rates, invalid layouts and partial frames" {
+    assert (try Format { channels: 0 }.frames(1)) is .Err(.InvalidFormat)
+    assert (try Format { channels: 255 }.frames(255)) is .Err(.InvalidFormat)
+    assert (try Format { sample_rate: 0 }.frames(2)) is .Err(.InvalidFormat)
+    assert (try Format {}.frames(3)) is .Err(.PartialFrame)
+    assert Format { channels: 254 }.frames(508)? == 2
+    assert Format {}.frames(0)? == 0
+}
+
+test "clips validate before playback and expose their interleaved frames" {
+    assert (try Clip.new(.{}, [])) is .Err(.EmptyClip)
+    assert (try Clip.new(.{}, [1.0])) is .Err(.PartialFrame)
+    let nan = std.f32.from_bits(0x7fc00000)
+    let inf = std.f32.from_bits(0x7f800000)
+    assert (try Clip.new(.{}, [nan, 1.0])) is .Err(.InvalidSample)
+    assert (try Clip.new(.{}, [0.0, -inf])) is .Err(.InvalidSample)
+    let clip = Clip.new(.{}, [1.0, 0.0, -0.5, 0.25])?
+    assert clip.frames() == 2
+    assert clip.format() == Format {}
+    assert clip.samples()[2] == -0.5
+}
+
+test "mix_into adds with headroom and fails before writing on bad arguments" {
+    let output: Vec<f32> = [0.75, 0.0, 0.125]
+    let input: Vec<f32> = [1.0, -0.5, 0.25]
+    let dst = output.view_of_mut()
+    mix_into(mut dst, input.view_of(), 0.5)?
+    assert dst[0] == 1.25 && dst[1] == -0.25 && dst[2] == 0.25
+    assert (try mix_into(mut dst, input.view_of()[1..3], 0.5)) is .Err(.PartialFrame)
+    assert (try mix_into(mut dst, input.view_of(), -1.0)) is .Err(.InvalidGain)
+    mix_into(mut dst, input.view_of(), 0.0)?
+    assert dst[0] == 1.25 && dst[1] == -0.25 && dst[2] == 0.25
+}

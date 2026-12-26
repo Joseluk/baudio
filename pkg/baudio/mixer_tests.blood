@@ -1,0 +1,178 @@
+namespace baudio
+
+priv fn add_mono(mut mixer: Mixer, move samples: Vec<f32>) -> ClipId fails { Error } {
+    let clip = Clip.new(.{ channels: 1 }, move samples)?
+    mixer.add(move clip)?
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn render_block(mut mixer: Mixer, mut samples: [f32]) fails { Error } {
+    mixer.render(mut samples)?
+}
+
+priv fn block(mut mixer: Mixer, n: u64) -> Vec<f32> fails { Error } {
+    let dst = Vec.filled(n * mixer.format().channels, 99.0f32)
+    let samples = dst.view_of_mut()
+    render_block(mut mixer, mut samples)?
+    move dst
+}
+
+test "the entire block is replaced with silence when idle and after a voice finishes" {
+    let mixer = Mixer.new(.{}, 1)?
+    assert mixer.capacity() == 1
+    assert block(mut mixer, 3)? == [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let source = add_mono(mut mixer, [1.0, -0.5])?
+    let voice = mixer.play(source, .{})?
+    assert block(mut mixer, 0)?.len() == 0
+    assert mixer.position(voice)? == 0
+    assert block(mut mixer, 3)? == [1.0, 1.0, -0.5, -0.5, 0.0, 0.0]
+    assert !mixer.is_active(voice)
+    assert block(mut mixer, 1)? == [0.0, 0.0]
+}
+
+test "several voices share one clip with independent delay, pan and gain" {
+    let mixer = Mixer.new(.{}, 2)?
+    let source = add_mono(mut mixer, [1.0, 0.5])?
+    let a = mixer.play(source, .{ pan: -1.0, volume: 1.5 })?
+    let b = mixer.play(source, .{ delay: 1, pan: 0.5 })?
+    assert block(mut mixer, 2)? == [1.5, 0.0, 1.25, 1.0]
+    assert !mixer.is_active(a) && mixer.is_active(b)
+    assert block(mut mixer, 2)? == [0.25, 0.5, 0.0, 0.0]
+}
+
+test "pan transfers stereo content, balance attenuates and both clamp" {
+    let mixer = Mixer.new(.{}, 1)?
+    let id = mixer.add(Clip.new(.{}, [1.0, -0.5])?)?
+    let v = mixer.play(id, .{ looping: true, mode: .Pan, pan: 0.25 })?
+    assert block(mut mixer, 1)? == [0.75, -0.25]
+    mixer.set_pan(v, -0.5, .Pan)?
+    assert block(mut mixer, 1)? == [0.75, -0.25]
+    mixer.set_pan(v, 2.0, .Balance)?
+    assert block(mut mixer, 1)? == [0.0, -0.5]
+    mixer.set_pan(v, -2.0, .Pan)?
+    assert block(mut mixer, 1)? == [0.5, 0.0]
+    mixer.set_volume(v, 0.0)?
+    assert block(mut mixer, 2)? == [0.0, 0.0, 0.0, 0.0]
+}
+
+test "matching multichannel frames pass through and downmix to mono by averaging" {
+    let quad = Format { channels: 4 }
+    let mixer = Mixer.new(quad, 1)?
+    let id = mixer.add(Clip.new(quad, [1.0, 0.0, 0.5, -0.5])?)?
+    let _ = mixer.play(id, .{ pan: -0.75, mode: .Pan })?
+    assert block(mut mixer, 1)? == [1.0, 0.0, 0.5, -0.5]
+    let mono = Mixer.new(.{ channels: 1 }, 1)?
+    let clip = mixer.remove(id)?
+    let new_id = mono.add(move clip)?
+    let _ = mono.play(new_id, .{ pan: 1.0 })?
+    assert block(mut mono, 1)? == [0.25]
+}
+
+test "a zero length ramp is immediate and a new ramp continues from the next gain" {
+    let mixer = Mixer.new(.{ channels: 1 }, 1)?
+    let id = add_mono(mut mixer, [1.0])?
+    let v = mixer.play(id, .{ looping: true, fade: .{ start: 0.0, frames: 4 } })?
+    assert block(mut mixer, 2)? == [0.0, 0.25]
+    mixer.fade_to(v, 0.0, 2)?
+    assert block(mut mixer, 4)? == [0.5, 0.25, 0.0, 0.0]
+    mixer.fade_to(v, 0.75, 0)?
+    assert block(mut mixer, 2)? == [0.75, 0.75]
+    mixer.set_volume(v, 0.5)?
+    assert block(mut mixer, 1)? == [0.375]
+}
+
+test "pausing freezes delay, source and envelope and seeking restarts at a whole frame" {
+    let mixer = Mixer.new(.{ channels: 1 }, 1)?
+    let id = add_mono(mut mixer, [1.0, 0.5, -1.0])?
+    let v = mixer.play(id, .{ delay: 1, looping: true, fade: .{ end: 0.0, frames: 4 } })?
+    mixer.set_paused(v, true)?
+    assert block(mut mixer, 2)? == [0.0, 0.0]
+    mixer.set_paused(v, false)?
+    assert block(mut mixer, 2)? == [0.0, 1.0]
+    assert mixer.position(v)? == 1
+    assert (try mixer.seek(v, 3)) is .Err(.InvalidFrame)
+    mixer.seek(v, 2)?
+    assert block(mut mixer, 2)? == [-0.75, 0.5]
+    mixer.set_looping(v, false)?
+    assert block(mut mixer, 3)? == [0.125, 0.0, 0.0]
+    assert !mixer.is_active(v)
+}
+
+test "pool limits, clip ownership and generation checks survive slot reuse" {
+    let mixer = Mixer.new(.{}, 1)?
+    let clip = add_mono(mut mixer, [1.0])?
+    let v = mixer.play(clip, .{ looping: true })?
+    assert (try mixer.play(clip, .{})) is .Err(.VoiceLimit)
+    assert (try mixer.remove(clip)) is .Err(.ClipInUse)
+    mixer.stop(v)?
+    let old = mixer.remove(clip)?
+    let fresh = mixer.add(move old)?
+    assert fresh != clip
+    assert (try mixer.play(clip, .{})) is .Err(.UnknownClip)
+    let live = mixer.play(fresh, .{})?
+    assert live != v && !mixer.is_active(v)
+    assert (try mixer.stop(v)) is .Err(.UnknownVoice)
+    assert mixer.is_active(live)
+}
+
+test "invalid settings fail without consuming a slot or advancing the output" {
+    assert (try Mixer.new(.{}, 0)) is .Err(.InvalidCapacity)
+    assert (try Mixer.new(.{}, 65537)) is .Err(.InvalidCapacity)
+    let mixer = Mixer.new(.{}, 1)?
+    let quad = Clip.new(.{ channels: 4 }, [0.0, 0.0, 0.0, 0.0])?
+    assert (try mixer.add(move quad)) is .Err(.ChannelMismatch)
+    let id = add_mono(mut mixer, [1.0])?
+    let nan = std.f32.from_bits(0x7fc00000)
+    assert (try mixer.play(id, .{ volume: nan })) is .Err(.InvalidGain)
+    assert (try mixer.play(id, .{ pitch: 0.0 })) is .Err(.InvalidPitch)
+    assert (try mixer.play(id, .{ pan: nan })) is .Err(.InvalidPan)
+    assert (try mixer.play(id, .{ fade: .{ start: -0.25 } })) is .Err(.InvalidGain)
+    let v = mixer.play(id, .{})?
+    let dst: Vec<f32> = [99.0, 99.0, 99.0]
+    let output = dst.view_of_mut()
+    assert (try mixer.render(mut output)) is .Err(.PartialFrame)
+    assert dst == [99.0, 99.0, 99.0]
+    assert mixer.position(v)? == 0
+    assert (try mixer.set_volume(v, -1.0)) is .Err(.InvalidGain)
+    assert (try mixer.set_pitch(v, nan)) is .Err(.InvalidPitch)
+    assert (try mixer.set_pan(v, nan, .Balance)) is .Err(.InvalidPan)
+    assert (try mixer.fade_to(v, nan, 3)) is .Err(.InvalidGain)
+    assert block(mut mixer, 1)? == [1.0, 1.0]
+}
+
+test "pitch and sample rate use one source clock across loops and changes" {
+    let mixer = Mixer.new(.{ channels: 1 }, 1)?
+    let id = mixer.add(Clip.new(.{ channels: 1, sample_rate: 24000 }, [0.0, 1.0, -1.0])?)?
+    let v = mixer.play(id, .{ looping: true })?
+    assert block(mut mixer, 7)? == [0.0, 0.5, 1.0, 0.0, -1.0, -0.5, 0.0]
+    mixer.set_pitch(v, 4.0)?
+    assert block(mut mixer, 3)? == [0.5, -0.5, 0.0]
+    mixer.seek(v, 0)?
+    mixer.set_pitch(v, 1.0)?
+    mixer.set_looping(v, false)?
+    assert block(mut mixer, 7)? == [0.0, 0.5, 1.0, 0.0, -1.0, -1.0, 0.0]
+}
+
+priv fn layered() -> Mixer fails { Error } {
+    let mix = Mixer.new(.{}, 3)?
+    let id = mix.add(Clip.new(.{ channels: 1, sample_rate: 44100 }, [1.0, -0.375, 0.125, 0.0])?)?
+    let _ = mix.play(id, .{ looping: true, pitch: 1.125, fade: .{ start: 0.0, frames: 137 } })?
+    let _ = mix.play(id, .{ looping: true, delay: 33, pitch: 0.75, pan: -0.35 })?
+    let _ = mix.play(id, .{ delay: 17, volume: 1.25, mode: .Pan, pan: 0.375 })?
+    move mix
+}
+
+test "partitioning a mix at arbitrary frames is bit exact and does not allocate" {
+    let a = layered()?
+    let b = layered()?
+    let whole = block(mut a, 1024)?
+    let parts = Vec.filled(2048, 0.0f32)
+    let offset = 0u64
+    for end in [0u64, 1, 17, 18, 19, 20, 33, 75, 137, 255, 257, 513, 1024] {
+        let span = parts.slice_mut(offset * 2, end * 2)
+        render_block(mut b, mut span)?
+        offset = end
+    }
+    for i in 0..whole.len() { assert parts[i].to_bits() == whole[i].to_bits() }
+    assert block(mut a, 23)? == block(mut b, 23)?
+}
