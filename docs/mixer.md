@@ -127,3 +127,12 @@ To run the same check in WebAssembly, use a Clang build with the WebAssembly tar
 blood build samples.main --release --target wasm32-wasip1 -o target/samples.wasm
 python tools/compare.py --candidate target/samples.wasm
 ```
+
+## Measure block cost
+
+`blood bench tools/benchmarks --samples 9 --warmup-ms 50 --min-ms 10` runs the
+[benchmark scenes](../tools/benchmarks/mix.blood). Each iteration renders 256 stereo frames
+at 48 kHz. The two ordinary mixes use 32 and 256 independently panned voices with one shared
+mono clip. The third uses 128 placed sources with Doppler. Setup runs before the timed loop.
+For comparisons, run both revisions on the same idle host with the same compiler and CPU target.
+These synthetic workloads do not measure device latency.

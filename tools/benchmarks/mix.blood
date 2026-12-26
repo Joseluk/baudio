@@ -1,0 +1,40 @@
+/// One iteration renders a 256-frame stereo block. Keep setup and clip generation outside b.step().
+namespace measure
+
+priv fn scene(count: u64, placed: bool) -> baudio.Mixer fails { baudio.Error } {
+    let mixer = baudio.Mixer.new(.{}, count)?
+    let shape = Vec.filled(4093, 0.0f32)
+    for i in 0..shape.len() {
+        shape[i] = (((i * 97 + i * i) % 509).to_f32() - 254.0) / 256.0
+    }
+    let id = mixer.add(baudio.Clip.new(.{ channels: 1 }, move shape)?)?
+    for i in 0..count {
+        let options = baudio.Options { looping: true, volume: 1.0 / count.to_f32() }
+        let v = mixer.play(id, options)?
+        mixer.seek(v, i * 31 % 4093)?
+        if placed {
+            let x = (i % 23).to_f32() - 11.0
+            let z = (i / 23).to_f32() + 1.0
+            mixer.place(v, .{ position: .{ x, z }, velocity: .{ x: 2.0 } }, 0)?
+        } else {
+            mixer.set_pan(v, (i % 17).to_f32() / 8.0 - 1.0, .Balance)?
+        }
+    }
+    move mixer
+}
+
+priv fn measure_block(mut b: std.perf.Bencher, count: u64, placed: bool) -> u64 {
+    let .Ok(mix) = try scene(count, placed) else { assert false; return 0 }
+    let output = Vec.filled(512, 0.0f32)
+    let block = output.view_of_mut()
+    let sum = 0u64
+    while b.step() {
+        if (try mix.render(mut block)) is .Err(_) { assert false }
+        sum = sum.wrapping_add(block[511].black_box().to_bits().to_u64())
+    }
+    sum
+}
+
+pub fn bench_32_voices(mut b: std.perf.Bencher) -> u64 { measure_block(mut b, 32, false) }
+pub fn bench_256_voices(mut b: std.perf.Bencher) -> u64 { measure_block(mut b, 256, false) }
+pub fn bench_128_spatial(mut b: std.perf.Bencher) -> u64 { measure_block(mut b, 128, true) }

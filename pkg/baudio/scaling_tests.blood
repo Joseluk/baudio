@@ -1,0 +1,48 @@
+namespace baudio
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn change_voice(mut mixer: Mixer, clip: ClipId, bus: BusId, mut output: [f32]) fails { Error } {
+    let v = mixer.play(clip, .{ bus, looping: true, delay: 1 })?
+    mixer.set_listener(.{ position: .{ y: 1.0 } }, 0)?
+    mixer.place(v, .{ position: .{ x: 2.0, y: 1.0 }, velocity: .{ z: 1.0 } }, 0)?
+    mixer.set_pitch(v, 0.75)?
+    mixer.fade_to(v, 0.25, 16)?
+    mixer.render(mut output)?
+    mixer.set_listener(.{ position: .{ x: 1.0, y: 1.0 } }, 16)?
+    mixer.unplace(v)?
+    mixer.stop(v)?
+}
+
+test "voice start, movement, control and retirement share preallocated storage" {
+    let mixer = Mixer.new(.{}, 1)?
+    let bus = mixer.add_bus(BusId.master())?
+    let clip = add_mono(mut mixer, [1.0, 0.0, -0.5])?
+    let samples = Vec.filled(48, 0.0f32)
+    let dst = samples.view_of_mut()
+    for _ in 0..24 { change_voice(mut mixer, clip, bus, mut dst)? }
+    assert dst[0] == 0.0 && dst[1] == 0.0
+    assert dst[2] == 0.1 && dst[3] == 0.5
+}
+
+test "hundreds of voices can reuse one clip and retain every first and last frame" {
+    let mixer = Mixer.new(.{}, 512)?
+    let clip = add_mono(mut mixer, [1.0, 0.0, 0.0, -0.5])?
+    for i in 0..512 {
+        let pan = if i % 2 == 0 { -1.0f32 } else { 1.0f32 }
+        let _ = mixer.play(clip, .{ volume: 0.00390625, pan, delay: (i / 2) % 4 })?
+    }
+    assert (try mixer.play(clip, .{})) is .Err(.VoiceLimit)
+    assert block(mut mixer, 3)? == [0.25, 0.25, 0.25, 0.25, 0.25, 0.25]
+    assert block(mut mixer, 5)? == [0.125, 0.125, -0.125, -0.125, -0.125, -0.125, -0.125, -0.125, 0.0, 0.0]
+    let _ = mixer.remove(clip)?
+}
+
+test "a high step wraps a short loop without walking skipped source frames" {
+    let mixer = Mixer.new(.{ channels: 1, sample_rate: 1 }, 1)?
+    let id = mixer.add(Clip.new(.{ channels: 1, sample_rate: std.u32.MAX }, [1.0, 0.0, -0.5])?)?
+    let v = mixer.play(id, .{ pitch: 256.0, looping: true })?
+    assert block(mut mixer, 3)? == [1.0, 1.0, 1.0]
+    mixer.set_looping(v, false)?
+    assert block(mut mixer, 2)? == [1.0, 0.0]
+    assert !mixer.is_active(v)
+}

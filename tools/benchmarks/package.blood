@@ -1,0 +1,6 @@
+Package {
+    name: "measure"
+    src: "."
+    deps: [Dep { name: "baudio" }]
+    caps: []
+}
