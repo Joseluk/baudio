@@ -99,10 +99,15 @@ priv struct Tag {
 }
 
 // Frame counts are consistency checks only. Determine storage from physical frames.
-priv fn xing(payload: [u8]) -> Option<Tag> fails { Error } {
+priv fn xing(first: Header, frame: [u8]) -> Option<Tag> fails { Error } {
+    let payload = frame[first.payload..]
     if payload.len() < 4 || (!std.bytes.eq(payload[..4], "Xing") && !std.bytes.eq(payload[..4], "Info")) {
         return .None
     }
+    // A real Huffman bitstream and its unused trailing bits can also start with "Info".
+    // Only a self-contained frame with no coded audio can serve as timing metadata.
+    let side = side_info(first, frame)?
+    if side.length != 0 || side.back != 0 { return .None }
     if payload.len() < 8 { fail .InvalidTag }
     let flags = std.bytes.load_u32_be(payload, 4)
     if flags > 15 { fail .InvalidTag }
@@ -142,7 +147,7 @@ priv fn scan(data: [u8]) -> Stream fails { Error } {
     let start = skip_id3(data)?
     let first = header(data[start..])?
     let tag = Tag {}
-    if (xing(data[start + first.payload..start + first.size])?) is .Some(metadata) {
+    if (xing(first, data[start..start + first.size])?) is .Some(metadata) {
         tag = metadata
         start += first.size
     }

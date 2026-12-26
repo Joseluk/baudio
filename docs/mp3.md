@@ -62,7 +62,8 @@ There is no seeking or incremental input.
 ## Timing
 
 A first-frame Xing or Info marker at the main-data offset identifies a metadata
-frame, excluded from PCM. The optional frame count must equal the number of
+frame only when the side information declares no coded audio or reservoir dependency.
+Such a frame is excluded from PCM. The optional frame count must equal the number of
 physical audio frames. A recognized LAME, Lavc or Lavf extension with a nonzero
 packed delay/padding field supplies two 12-bit counts. Following dr_mp3, the
 reader drops `encoder_delay + 529` frames from the start and

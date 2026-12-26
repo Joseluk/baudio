@@ -1,0 +1,16 @@
+namespace baudio.mp3
+
+test "an Info prefix in coded audio does not discard the first frame" {
+    let first = impulse(false)
+    let tail = silent_frame()
+    let control = decode(two_frames(first, tail), 9216)?
+    // Only the first three payload bits (010) encode the impulse. Neither
+    // frame references the remaining bytes through the bit reservoir.
+    first.put_u32_be(21, 0x496e666f)
+    let clip = decode(two_frames(first, tail), 9216)?
+    assert clip.frames() == control.frames()
+    for i in 0..control.frames() { assert clip.samples()[i] == control.samples()[i] }
+    // The marker is coincidental even when the following bytes cannot be valid tag flags.
+    first.put_u32_be(25, std.u32.MAX)
+    assert decode(two_frames(first, tail), 9216)?.frames() == 2304
+}
