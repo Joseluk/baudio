@@ -129,6 +129,17 @@ test "stereo budget and block alignment count both channels" {
     assert out[0] == 0.0 && out[1] == 0.0 && out[2] == 1.0
 }
 
+test "whole frames hidden by end padding are still validated" {
+    let bytes = tagged(silent_frame())
+    bytes[54] = 0
+    bytes[55] = 6
+    bytes[56] = 193
+    let info = probe(bytes)?
+    assert info.delay == 529 && info.padding == 1200 && info.frames == 575
+    bytes[838] = 255
+    assert (try decode(bytes, 2300)) is .Err(.InvalidReservoir)
+}
+
 test "bad side information and short main data fail without advancing to another part" {
     let frame = impulse(false)
     let data = frame.view_of_mut()

@@ -82,4 +82,9 @@ test "count the Xing header once and split the decoder latency across both ends"
     assert info.frames == 1028 && info.delay == 1105 && info.padding == 171
     bytes[29] = 255
     assert (try probe(bytes)) is .Err(.InvalidTag)
+    bytes[29] = 0
+    bytes[54] = 255
+    assert (try probe(bytes)) is .Err(.InvalidTag)
+    bytes[28] = 16
+    assert (try probe(bytes)) is .Err(.InvalidTag)
 }

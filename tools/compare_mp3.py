@@ -109,6 +109,7 @@ def inspect(data, case):
              [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160])
     side_bytes = (17 if case.channels == 1 else 32) if mpeg1 else (9 if case.channels == 1 else 17)
     bitrates = set()
+    audio_frames = 0
     while at < len(data):
         sync, flags, size, mode = data[at:at + 4]
         if sync != 255 or flags & 0xE7 != 0xE3 or size >> 4 in (0, 15):
@@ -119,8 +120,9 @@ def inspect(data, case):
         at += (144000 if mpeg1 else 72000) * bitrate // case.rate + padding
         if at > len(data):
             raise ValueError("truncated generated frame")
-        if data[start + side_bytes:][:4] in (b"Info", b"Xing"):
+        if data[start + side_bytes:start + side_bytes + 4] in (b"Info", b"Xing"):
             continue
+        audio_frames += 1
         bitrates.add(bitrate)
         if padding:
             features.add("padding")
@@ -143,32 +145,35 @@ def inspect(data, case):
             pos += 59 if mpeg1 else 63
     if len(bitrates) > 1:
         features.add("vbr")
-    return features
+    if case.name == "mid-side" and "mid-side" not in features:
+        raise ValueError("encoder did not select mid-side coding")
+    if not case.reservoir and "reservoir" in features:
+        raise ValueError("unexpected reservoir use")
+    return features, audio_frames * (1152 if mpeg1 else 576)
 
 
-def compare(case, candidate, ffmpeg, path):
-    frames = case.frames
-    common = [ffmpeg, "-nostdin", "-v", "error", "-threads", "1"]
+def encode(case, common, path):
     quality = ["-q:a", "3"] if case.bitrate == "vbr" else ["-b:a", case.bitrate]
     run(common + [
         "-f", "f32le", "-ar", str(case.rate), "-ac", str(case.channels), "-i", "pipe:0",
         "-c:a", "libmp3lame", *quality, "-joint_stereo", str(int(case.joint)),
         "-reservoir", str(int(case.reservoir)), "-write_xing", str(int(case.xing)),
         "-y", str(path),
-    ], synthetic(case, frames))
-    return check_pcm(case, candidate, common, path)
+    ], synthetic(case, case.frames))
 
 
 def check_pcm(case, candidate, common, path):
     reference = run(common + ["-c:a", "mp3float", "-i", str(path), "-f", "f32le", "pipe:1"])
     data = path.read_bytes()
-    features = inspect(data, case)
+    features, raw_frames = inspect(data, case)
     result = run([candidate], data)
     rate, channels, count, delay, padding = struct.unpack_from("<IIQQQ", result)
     if (rate, channels) != (case.rate, case.channels):
         raise ValueError(f"wrong format {rate} Hz, {channels} channels")
     if len(reference) != len(result) - 32 or len(reference) != count * channels * 4:
         raise ValueError(f"size mismatch: {len(reference)} vs {len(result) - 32} bytes, {count} frames")
+    if delay + count + padding != raw_frames:
+        raise ValueError("gapless accounting disagrees with MPEG frame count")
     if case.xing and count != case.frames:
         raise ValueError(f"gapless length {count}, expected {case.frames}")
     if not case.xing and (delay or padding):
@@ -177,6 +182,8 @@ def check_pcm(case, candidate, common, path):
     actual = struct.unpack_from(f"<{count * channels}f", result, 32)
     if not all(map(math.isfinite, expected + actual)):
         raise ValueError("non-finite sample")
+    if case.signal != "silence" and max(map(abs, expected)) < 0.001:
+        raise ValueError("unexpectedly silent reference")
     errors = [abs(a - b) for a, b in zip(expected, actual)]
     peak = max(errors)
     rms = math.sqrt(sum(x * x for x in errors) / len(errors))
@@ -195,19 +202,19 @@ def main():
     failed = []
     features = set()
     candidate = args.candidate.resolve()
+    common = [args.ffmpeg, "-nostdin", "-v", "error", "-threads", "1"]
+    cases = [(case, None) for case in CASES]
+    for block, ms, pos in [("long", False, 1), ("short", True, 3), ("mixed", True, 4), ("long", True, 7)]:
+        case = Case(f"is-{block}-{pos}", 44100, 2, "impulse", "128k", xing=False)
+        cases.append((case, intensity(block, ms, pos)))
     with tempfile.TemporaryDirectory(dir=candidate.parent) as tmp:
-        for case in CASES:
+        path = Path(tmp) / "signal.mp3"
+        for case, data in cases:
             try:
-                features.update(compare(case, candidate, args.ffmpeg, Path(tmp) / "signal.mp3"))
-            except (ValueError, struct.error) as error:
-                print(f"{case.name}: {error}")
-                failed.append(case.name)
-        for block, ms, pos in [("long", False, 1), ("short", True, 3), ("mixed", True, 4), ("long", True, 7)]:
-            case = Case(f"is-{block}-{pos}", 44100, 2, "impulse", "128k", xing=False)
-            path = Path(tmp) / "joint.mp3"
-            path.write_bytes(intensity(block, ms, pos))
-            try:
-                common = [args.ffmpeg, "-nostdin", "-v", "error", "-threads", "1"]
+                if data is None:
+                    encode(case, common, path)
+                else:
+                    path.write_bytes(data)
                 features.update(check_pcm(case, candidate, common, path))
             except (ValueError, struct.error) as error:
                 print(f"{case.name}: {error}")

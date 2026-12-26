@@ -1,5 +1,56 @@
 namespace baudio.mp3
 
+test "prefix lookups stay in their book and each branch consumes bits" {
+    for book in 1..32 {
+        if book == 4 || book == 14 { continue }
+        let base = BOOK_BASE[book].to_u64()
+        let end = PAIRS.len()
+        for raw in BOOK_BASE {
+            let other = raw.to_u64()
+            if other > base { end = std.num.min(end, other) }
+        }
+        assert base + 32 <= end
+        for i in base..end {
+            let entry = PAIRS[i].to_i64()
+            if entry < 0 {
+                let width = entry.to_u64() & 7
+                let start = base + ((-entry).to_u64() + 7) / 8
+                assert width > 0 && start + (1u64 << width) <= end
+            } else {
+                assert entry >> 8 <= 7
+            }
+        }
+    }
+    for i in 0..16 {
+        let leaf = QUADS[i].to_u64()
+        if leaf & 8 == 0 {
+            let first = leaf >> 3
+            assert first + (1u64 << (leaf & 3)) <= QUADS.len()
+        }
+    }
+}
+
+test "all supported scale band combinations fill exactly one granule" {
+    for table in 0..8 {
+        let long = 0u64
+        let short = 0u64
+        let mixed = 0u64
+        let long_count = if table >= 5 { 8u64 } else { 6u64 }
+        for i in 0..22 {
+            let width = LONG_BANDS[table * 22 + i].to_u64()
+            long += width
+            if i < long_count { mixed += width }
+        }
+        for i in 0..13 {
+            let width = SHORT_BANDS[table * 13 + i].to_u64() * 3
+            short += width
+            if i >= 3 { mixed += width }
+        }
+        assert long == 576 && short == 576
+        if table != 1 { assert mixed == 576 }
+    }
+}
+
 test "a zero-padded lookup cannot consume the next part" {
     let data: [u8; 2] = [254, 191]
     let bits = Bits { data, at: 7, end: 10 }
