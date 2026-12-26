@@ -27,6 +27,11 @@ jobs:
       - run: blood check
       - run: blood lint
       - run: blood test --release
+      - name: Compare offline samples with miniaudio
+        run: |
+          mkdir -p target
+          blood build samples.main --release -o target/samples
+          python3 tools/compare.py --candidate target/samples
 
   windows:
     name: test on Windows

@@ -1,11 +1,14 @@
 # Third-party notices
 
-baudio follows the project below, and will have code and tests that come from it. Its license is here from the start, so that
-nothing is ported without it.
+The [MIT license](LICENSE) covers original work in baudio. The following notice covers the upstream algorithms.
 
 ## miniaudio
 
-[miniaudio](https://github.com/mackron/miniaudio) is available under the public domain or the MIT No Attribution License, as you prefer:
+[miniaudio 0.11.26](https://github.com/mackron/miniaudio/tree/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6)
+by David Reid is used under the MIT No Attribution option. The float mixing, stereo balance and pan,
+and linear ramp calculations in `pkg/baudio` adapt `ma_mix_pcm_frames_f32`, `ma_panner`,
+`ma_fader` and `ma_mix_f32_fast` from that revision of `miniaudio.h`. The test program in
+`tools/reference` calls the original implementation separately. The header is downloaded only for comparison.
 
 ```text
 This software is available as a choice of the following licenses. Choose
@@ -39,7 +42,7 @@ For more information, please refer to <http://unlicense.org/>
 ===============================================================================
 ALTERNATIVE 2 - MIT No Attribution
 ===============================================================================
-Copyright 2025 David Reid
+Copyright 2026 David Reid
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in

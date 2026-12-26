@@ -1,0 +1,78 @@
+# Mixing PCM
+
+Add `Dep { name: "baudio" }` to a package in this workspace. The library uses no host capabilities.
+The [offline example](../examples/offline/main.blood) is a complete program with error propagation.
+
+## Prepare and render
+
+1. Call `Mixer.new(format, max_voices)` once. The default format is 48,000 Hz stereo.
+   The pool has 1 to 65,536 slots. Exhaustion returns `VoiceLimit` and leaves existing voices playing.
+2. Build each `Clip` from a nonempty vector of finite, interleaved `f32` samples. Move it into
+   `mixer.add` and keep the returned `ClipId`. Each voice reads the same immutable storage.
+3. Call `play` with that ID and `Options`. Keep the `VoiceId` to change it later. Call
+   `render` with a mutable slice of whole frames. It overwrites **all** samples, including silence
+   before delayed voices and after the last source finishes. An empty slice does nothing.
+   A partial frame fails before any changes to the mixer or output.
+4. A non-looping voice stops after the last source frame. `stop` also frees the slot.
+   `is_active` includes paused and delayed voices. `remove` returns the clip when no voice uses it.
+   Clip and voice IDs carry a generation so stale controls fail after reuse. Keep all IDs local to
+   the mixer that created them.
+
+The mixer has one owner. Apply controls between calls to `render`. Serialize cross-thread requests
+in the host. Adding or removing clips, preparing buses, decoding whole files and allocating buffers
+belong outside the audio callback. The renderer never grows the pool or frees a clip. Tests put zero
+heap allocation and zero buffer copy budgets around calls using preallocated slices.
+
+## Frames and channels
+
+- One frame has one sample per channel. A buffer of 512 samples at 48 kHz stereo lasts 256 frames.
+  Valid formats have 1 through 254 channels and a positive sample rate.
+- Matching channel counts retain interleaved order. Mono input duplicates to each output. Mono output
+  averages all input channels. Other mismatches return `ChannelMismatch`. Multichannel data has no
+  implicit speaker map or special LFE treatment.
+- Stereo pan is clamped to `[-1, 1]`. Negative means left. The default `.Balance` attenuates
+  the opposite channel. `.Pan` also adds that fraction to the near channel. The panner runs after
+  mono expansion and is inactive on outputs other than stereo.
+- Volumes and fade gains are nonnegative finite linear multipliers. Accumulation preserves headroom.
+  For example, two full-scale coincident impulses can sum to 2. Keep reasonable levels and clip or
+  limit at the output boundary. `mix_into` adds equal-sized raw sample slices to existing output.
+
+## Time
+
+Delay and fade lengths count **output frames**, one clock tick per frame across all channels.
+A delay inserts silence before the fade starts. A fade of length N begins at its start gain on
+frame 0 and reaches its end gain at frame N. Length zero selects the end gain at once. `fade_to`
+replaces an envelope starting at the gain of the next frame. The independent volume multiplies it.
+Pausing freezes the delay, source and fade. A zero volume advances them silently.
+
+`position` and `seek` count **source frames**. Pitch is a speed ratio in [1/256, 256]. A rational
+clock tracks source rate times pitch over output rate. Pitch is rounded to multiples of 2⁻²⁰ and
+unit pitch keeps the exact rate ratio. Fractional reads interpolate linearly. The last sample holds
+until the end of a one-shot or interpolates toward the first sample of a loop. The initial read
+starts at source frame zero. This low-latency path has no anti-aliasing filter, so downsampling can
+alias. It has different delay and filtering from miniaudio's default resampler.
+
+## Buses
+
+`BusId.master()` is the default output. `add_bus(parent)` allocates a 128-frame scratch block
+for the new bus. There are up to 256 buses including the master. Each bus has exactly one existing
+parent, so the tree is acyclic. Voices mix in slot order and child buses sum into their parents in
+reverse creation order. The master gain runs last. The renderer subdivides large requests internally.
+
+Pass `bus` in the play options or call `route` between blocks. Use `set_bus_volume`, `fade_bus_to`
+and `set_bus_paused` to control a subtree. Muting preserves time. Pausing an ancestor freezes all
+its descendants, and resuming it respects each descendant's own pause state.
+
+## Comparison
+
+[Two independent drivers](../tools/samples/main.blood) render the same impulse, silence and
+deterministic arithmetic signals. The [reference driver](../tools/reference/mixer.c) uses
+`ma_fader_process_pcm_frames`, `ma_panner_process_pcm_frames` and `ma_mix_pcm_frames_f32`.
+The original seven cases cover mono, stereo and four-channel streams, pan in both modes,
+gain, fades and accumulation. Each plays 53 frames in blocks of 1, 3, 7, 2, 17 and 23 frames.
+
+The [comparator](../tools/compare.py) verifies the header's SHA-256 and parses the binary32 bits
+printed as unsigned integers. Wrong labels, counts, non-finite numbers, process failures or an
+absolute sample error over 10⁻⁶ fail the check. It reports the worst frame and channel starting
+from zero. These cases measure the selected DSP operations. Scheduling, bus routing, clip lifetimes
+and block partition invariants have separate Blood tests. No benchmark or timing is implied.

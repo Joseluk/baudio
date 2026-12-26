@@ -8,35 +8,58 @@
 
 <p align="center">
   <a href="https://github.com/Joseluk/baudio/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Joseluk/baudio/ci.yml?branch=main&style=flat-square&label=ci"></a>
-  <a href="#status"><img alt="Status: planning" src="https://img.shields.io/badge/status-planning-636b74?style=flat-square"></a>
+  <a href="#status"><img alt="Status: experimental" src="https://img.shields.io/badge/status-experimental-636b74?style=flat-square"></a>
   <a href="https://github.com/anomalyco/blood"><img alt="Blood 0.0.23 or later" src="https://img.shields.io/badge/blood-0.0.23%2B-dc1f3a?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-dc1f3a?style=flat-square"></a>
 </p>
 
-## What it will be
+## Mix a block
 
-baudio will play the sounds of a game: read them, mix them, put each one somewhere in the world, and give the result to
-the speakers.
+baudio mixes interleaved float PCM into a buffer you own. The [core](pkg/baudio) is pure
+[Blood](https://github.com/anomalyco/blood) with no host capabilities. You can run it on a server,
+in a test, or inside a callback that already has an output buffer.
 
-It will follow [miniaudio](https://github.com/mackron/miniaudio), in [Blood](https://github.com/anomalyco/blood) and
-without C code. Only the part that talks to the sound devices needs to call the operating system, and it will be a
-package of its own: the mixer works without it, in tests and on servers.
+```blood
+let mixer = baudio.Mixer.new(.{}, 32)?
+let pulse = mixer.add(baudio.Clip.new(.{ channels: 1 }, [1.0, 0.0, -0.5])?)?
+let _ = mixer.play(pulse, pan: -1.0, volume: 0.5)?
+let _ = mixer.play(pulse, pan: 1.0, delay: 2)?
+
+let storage = Vec.filled(512, 0.0f32)
+let block = storage.view_of_mut()
+mixer.render(mut block)?
+```
+
+Run [the offline example](examples/offline/main.blood) with `blood run offline.main`.
+It prints six stereo frames without opening a device. See [the mixer guide](docs/mixer.md)
+for lifetimes, routing, units and the callback contract.
 
 ## Status
 
-Only the workspace, the checks and the pictures are here. **There is nothing to use yet.**
-It follows [miniaudio](https://github.com/mackron/miniaudio) at 0.11.26, [`877ea4a`](https://github.com/mackron/miniaudio/commit/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6).
+Experimental. The public API can change.
 
-The plan, in this order:
+- Multiple voices share PCM clips. Each has a cursor, gain, stereo pan, pitch, delay, loop and linear fade.
+- Nested buses control groups and the master. Blocks can have any whole number of frames.
+- Spatial audio, file formats and device adapters are the next steps.
 
-- [ ] **Mixer:** many sounds at once, with volume, pitch and fades, as a graph of nodes.
-- [ ] **Place:** distance, direction and speed of what sounds and of who listens.
-- [ ] **Files:** WAV first, then FLAC, MP3 and Vorbis, whole or while they play.
-- [ ] **Devices:** WASAPI on Windows, Core Audio on macOS, and ALSA and PulseAudio on Linux.
+## Check the samples
 
-## How we will know that it is right
+The numerical reference is [miniaudio 0.11.26 at `877ea4a`](https://github.com/mackron/miniaudio/commit/877ea4a7c2601c7b0f2a44e83dfac42e6470fea6).
+Blood owns the API, clip storage and scheduling. The comparison builds a separate C test program
+against the pinned header. Nothing from C is linked into the library.
 
-miniaudio and baudio will mix the same sounds, and a script will compare the samples. That needs no speakers, so CI can do it.
+```sh
+blood check
+blood lint
+blood test --release
+mkdir -p target
+blood build samples.main --release -o target/samples
+python tools/compare.py --candidate target/samples
+```
+
+Use `target/samples.exe` in both commands on Windows. The last step needs Python 3 and Clang.
+It downloads and verifies the header, or accepts an offline copy via `--header path/to/miniaudio.h`.
+See [what is compared](docs/mixer.md#comparison).
 
 ## The family
 
@@ -52,13 +75,13 @@ Libraries for games in Blood. bworld is built on becs, and each of the others is
 | [bmeshopt](https://github.com/Joseluk/bmeshopt) | meshes | in planning |
 | [bworld](https://github.com/Joseluk/bworld) | large multiplayer worlds | in planning |
 | [bnet](https://github.com/Joseluk/bnet) | networking | in planning |
-| **baudio** | audio | in planning |
+| **baudio** | audio | experimental |
 | [bui](https://github.com/Joseluk/bui) | interfaces | in planning |
 | [bfx](https://github.com/Joseluk/bfx) | effects | in planning |
 
 ## Contributing
 
-Ideas and corrections to the plan are welcome in the issues. See [CONTRIBUTING.md](CONTRIBUTING.md), and please report
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the development workflow. Please report
 security problems [privately](SECURITY.md).
 
 ## License

@@ -1,7 +1,6 @@
 # Contributing to baudio
 
-baudio is in planning, so what helps most now is an issue: what your game needs, what the plan in the
-[README](README.md#status) leaves out, or what will not work. For a large change, please open one first.
+For a large change, open an issue first. Describe the use case and a small example of the expected output.
 
 ## Build and test
 
@@ -11,6 +10,10 @@ You need [Blood 0.0.23](https://github.com/anomalyco/blood#get-started) or later
 blood test --release      # while you work
 blood check && blood lint # before you commit
 ```
+
+For signal processing changes, run the [sample comparison](README.md#check-the-samples)
+and extend both drivers when the reference offers a matching operation. Keep fixtures synthetic
+and deterministic. Test different block boundaries and malformed input.
 
 On Linux, Blood links with Clang 16 or later: `sudo apt install clang lld` on Debian and Ubuntu. On Windows it needs
 Clang and the Visual Studio Build Tools, as [its guide](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it) says.
