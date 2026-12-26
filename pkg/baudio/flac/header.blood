@@ -1,0 +1,69 @@
+/// Frame headers and extended integer codes, RFC 9639 section 9.1.
+namespace baudio.flac
+
+@derive(Copy)
+priv struct Header {
+    priv block: u64
+    priv assignment: u64
+    priv variable: bool
+    priv number: u64
+}
+
+priv const RATES: [u32; 12] = [0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000]
+priv const DEPTHS: [u64; 8] = [0, 8, 12, 0, 16, 20, 24, 32]
+priv const MIN_CODES: [u64; 8] = [0, 0, 128, 2048, 65536, 2097152, 67108864, 2147483648]
+
+priv fn coded_number(mut bits: Bits, variable: bool) -> u64 fails { Error } {
+    let first = take_bits(mut bits, 8)?
+    if first < 128 { return first }
+    let count = (first ^ 255).leading_zeros() - 56
+    if count < 2 || count > 7 || (!variable && count > 6) { fail .InvalidHeader }
+    let value = first & ((1u64 << (7 - count)) - 1)
+    for _ in 1..count {
+        let byte = take_bits(mut bits, 8)?
+        if (byte & 192) != 128 { fail .InvalidHeader }
+        value = (value << 6) | (byte & 63)
+    }
+    if value < MIN_CODES[count] { fail .InvalidHeader }
+    value
+}
+
+priv fn block_size(mut bits: Bits, code: u64) -> u64 fails { Error } {
+    if code == 0 { fail .InvalidHeader }
+    if code == 1 { return 192 }
+    if code <= 5 { return 144u64 << code }
+    if code == 6 { return take_bits(mut bits, 8)? + 1 }
+    if code == 7 { return take_bits(mut bits, 16)? + 1 }
+    1u64 << code
+}
+
+priv fn frame_rate(mut bits: Bits, code: u64, stream_rate: u32) -> u32 fails { Error } {
+    if code == 0 { return stream_rate }
+    if code < 12 { return RATES[code] }
+    if code == 12 { return take_bits(mut bits, 8)?.to_u32() * 1000 }
+    if code == 13 { return take_bits(mut bits, 16)?.to_u32() }
+    if code == 14 { return take_bits(mut bits, 16)?.to_u32() * 10 }
+    fail .InvalidHeader
+}
+
+priv fn read_header(mut bits: Bits, info: Info) -> Header fails { Error } {
+    let start = bits.next
+    if take_bits(mut bits, 15)? != 0x7ffc { fail .InvalidHeader }
+    let variable = take_bits(mut bits, 1)? != 0
+    let size_code = take_bits(mut bits, 4)?
+    let rate_code = take_bits(mut bits, 4)?
+    let assignment = take_bits(mut bits, 4)?
+    let depth = take_bits(mut bits, 3)?
+    if take_bits(mut bits, 1)? != 0 || assignment > 10 || depth == 3 { fail .InvalidHeader }
+    let channels = if assignment < 8 { assignment + 1 } else { 2 }
+    if channels != info.format.channels || (depth != 0 && DEPTHS[depth] != info.bits_per_sample) {
+        fail .Unsupported
+    }
+    let number = coded_number(mut bits, variable)?
+    let block = block_size(mut bits, size_code)?
+    if block > info.max_block.to_u64() { fail .InvalidHeader }
+    if frame_rate(mut bits, rate_code, info.format.sample_rate)? != info.format.sample_rate { fail .Unsupported }
+    let expected = crc8(bits.bytes[start..bits.next])
+    if take_bits(mut bits, 8)?.to_u8() != expected { fail .Checksum }
+    Header { block, assignment, variable, number }
+}

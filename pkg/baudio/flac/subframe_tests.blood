@@ -1,0 +1,95 @@
+namespace baudio.flac
+
+priv struct Fields {
+    priv bytes: Vec<u8> = []
+    priv used: u8 = 0
+}
+
+priv fn Fields.put(mut f: Fields, width: u64, value: i64) {
+    for i in 0..width {
+        if f.used == 0 { f.bytes.push(0) }
+        let bit = ((value.to_u64() >> (width - 1 - i)) & 1).to_u8()
+        let last = f.bytes.len() - 1
+        f.bytes[last] |= bit << (7 - f.used)
+        f.used = (f.used + 1) % 8
+    }
+}
+
+test "stereo reconstruction covers both side orders and odd signed mid-side differences" {
+    for mode in [8u8, 9, 10] {
+        let fields = Fields {}
+        fields.put(8, 0)
+        if mode == 8 { fields.put(8, 7) }
+        else if mode == 9 { fields.put(9, -5) }
+        else { fields.put(8, 9) }
+        fields.put(8, 0)
+        if mode == 9 { fields.put(8, 12) } else { fields.put(9, -5) }
+        let file = metadata(1, 2, 8)
+        append_frame(mut file, false, 0, 1, mode, fields.bytes.view_of())
+        let clip = decode(file, 8)?
+        assert clip.samples()[0] == 7.0 / 128.0 && clip.samples()[1] == 12.0 / 128.0
+    }
+}
+
+test "a signed 33-bit side channel can span the full range of 32-bit stereo" {
+    let fields = Fields {}
+    fields.put(8, 0)
+    fields.put(32, 2147483647)
+    fields.put(8, 0)
+    fields.put(33, 4294967295)
+    let file = metadata(1, 2, 32)
+    append_frame(mut file, false, 0, 1, 8, fields.bytes.view_of())
+    let clip = decode(file, 8)?
+    assert clip.samples()[0] == 1.0 && clip.samples()[1] == -1.0
+}
+
+test "fixed prediction accepts an empty warm-up partition and escaped signed residuals" {
+    let f = Fields {}
+    f.put(8, 20)  // Fixed order 2.
+    f.put(8, 1)
+    f.put(8, 2)
+    f.put(2, 1)   // Five-bit Rice parameters.
+    f.put(4, 1)   // Two partitions, two samples each.
+    f.put(5, 0)
+    f.put(5, 31)
+    f.put(5, 3)
+    f.put(3, 1)
+    f.put(3, -1)
+    let b = Bits { bytes: f.bytes.view_of(), next: 0 }
+    let output: [i64; 4] = [0, 0, 0, 0]
+    subframe(mut b, mut output, 8)?
+    assert output[0] == 1 && output[1] == 2 && output[2] == 4 && output[3] == 5
+}
+
+test "linear prediction uses arithmetic right shift, Rice signs and wasted low bits" {
+    let f = Fields {}
+    f.put(8, 65)  // LPC order 1, one wasted bit.
+    f.put(1, 1)
+    f.put(7, -3)
+    f.put(4, 1)
+    f.put(5, 1)
+    f.put(2, 1)
+    f.put(2, 0)
+    f.put(4, 0)
+    f.put(4, 0)
+    f.put(1, 1)   // Residual 0.
+    f.put(3, 1)   // Residual +1.
+    f.put(2, 1)   // Residual -1.
+    let bits = Bits { bytes: f.bytes.view_of(), next: 0 }
+    let out: [i64; 4] = [0, 0, 0, 0]
+    subframe(mut bits, mut out, 8)?
+    assert out[0] == -6 && out[1] == -4 && out[2] == 0 && out[3] == -2
+}
+
+test "malformed residuals, predictor headers and extended frame numbers fail before overflow" {
+    let out: [i64; 4] = [0, 0, 0, 0]
+    for bytes in [[0xffu8, 0, 0, 0], [0x04, 0, 0, 0], [0x01, 0, 0, 0],
+                  [0x40, 0, 0xff, 0], [0x10, 0x80, 0, 0], [0x10, 0x3c, 0, 0]] {
+        let bits = Bits { bytes, next: 0 }
+        assert (try subframe(mut bits, mut out, 8)) is .Err(_)
+    }
+    let invalid = Bits { bytes: [0xc0, 0x80], next: 0 }
+    assert (try coded_number(mut invalid, false)) is .Err(.InvalidHeader)
+    let number = Bits { bytes: [0xfe, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf, 0xbf], next: 0 }
+    assert coded_number(mut number, true)? == 0x0fffffffff
+}

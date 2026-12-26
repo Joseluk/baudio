@@ -1,0 +1,33 @@
+/// Read one synthetic FLAC stream on stdin. Write raw little-endian float32 PCM on stdout.
+/// Verify the caller-buffer decoder and its cursor against the whole-clip result as we go.
+namespace flac_check
+
+pub fn main() needs { std.sys.Stdio } fails { baudio.flac.Error, std.sys.IoError } {
+    let bytes = std.sys.Stdio.read_all_bytes(16777216)?
+    let clip = try { baudio.flac.decode(bytes.view_of(), 33554432)? } catch {
+        problem => {
+            std.sys.Stdio.eprintln("FLAC input failed with $problem")
+            fail problem
+        }
+    }
+    let reader = baudio.flac.Decoder.open(bytes.view_of())?
+    let info = reader.info()
+    assert info.format == clip.format()
+    let channels = info.format.channels
+    let scratch = Vec.filled(317 * channels, 0.0f32)
+    let storage = scratch.view_of_mut()
+    let packed = std.bytes.Bytes.with_capacity(317 * channels * 4)
+    while reader.position() < clip.frames() {
+        let start = reader.position()
+        let count = reader.read_into(mut storage)?
+        assert count > 0 && reader.position() == start + count
+        packed.clear()
+        for i in 0..count * channels {
+            let bits = storage[i].to_bits()
+            assert bits == clip.samples()[start * channels + i].to_bits()
+            packed.push_u32_le(bits)
+        }
+        std.sys.Stdio.write_out(packed.view_of())?
+    }
+    assert reader.read_into(mut storage)? == 0
+}

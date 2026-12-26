@@ -1,0 +1,82 @@
+/// MSB-first fields from RFC 9639. Reads refill only as far as the byte containing the field.
+namespace baudio.flac
+
+@derive(Copy)
+priv struct Bits {
+    priv bytes: [u8]
+    priv next: u64
+    priv cache: u64 = 0
+    priv left: u64 = 0
+}
+
+// The widest field requested here is a 33-bit stereo side sample. With at most seven bits
+// left over from the preceding read, the live portion of the cache fits in 40 bits.
+@inline
+priv fn take_bits(mut bits: Bits, width: u64) -> u64 fails { Error } {
+    while bits.left < width {
+        if bits.next >= bits.bytes.len() { fail .Truncated }
+        bits.cache = (bits.cache << 8) | bits.bytes[bits.next].to_u64()
+        bits.next += 1
+        bits.left += 8
+    }
+    bits.left -= width
+    (bits.cache >> bits.left) & ((1u64 << width) - 1)
+}
+
+@inline
+priv fn signed_bits(mut bits: Bits, width: u64) -> i64 fails { Error } {
+    if width == 0 { return 0 }
+    let value = take_bits(mut bits, width)?
+    let sign = 1u64 << (width - 1)
+    (value ^ sign).to_i64() - sign.to_i64()
+}
+
+// Count leading zeroes a byte at a time, consuming the terminating one.
+priv fn unary(mut bits: Bits, limit: u64) -> u64 fails { Error } {
+    let count = 0u64
+    while true {
+        if bits.left == 0 {
+            if bits.next >= bits.bytes.len() { fail .Truncated }
+            bits.cache = bits.bytes[bits.next].to_u64()
+            bits.next += 1
+            bits.left = 8
+        }
+        let window = bits.cache & ((1u64 << bits.left) - 1)
+        let zeros = window.leading_zeros() - (64 - bits.left)
+        count += zeros
+        if count > limit { fail .InvalidResidual }
+        bits.left -= zeros
+        if bits.left != 0 {
+            bits.left -= 1
+            return count
+        }
+    }
+    fail .Truncated
+}
+
+// FLAC has a byte CRC on the header and a sixteen-bit CRC on the entire padded frame.
+priv fn crc8(bytes: [u8]) -> u8 {
+    let value = 0u8
+    for byte in bytes {
+        value ^= byte
+        for _ in 0..8 {
+            let high = value & 0x80
+            value <<= 1
+            if high != 0 { value ^= 7 }
+        }
+    }
+    value
+}
+
+priv fn crc16(bytes: [u8]) -> u16 {
+    let value = 0u16
+    for byte in bytes {
+        value ^= byte.to_u16() << 8
+        for _ in 0..8 {
+            let high = value & 0x8000
+            value <<= 1
+            if high != 0 { value ^= 0x8005 }
+        }
+    }
+    value
+}

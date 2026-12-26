@@ -1,0 +1,70 @@
+/// Native FLAC streams, implemented from RFC 9639 sections 7 to 9.
+namespace baudio.flac
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    InvalidContainer
+    InvalidMetadata
+    InvalidHeader
+    InvalidSubframe
+    InvalidResidual
+    InvalidSample
+    Truncated
+    Checksum
+    FrameCount
+    InvalidFrame
+    TooLarge
+    PartialFrame
+    Unsupported
+}
+
+/// STREAMINFO declarations. A frame count of zero means unknown.
+@derive(Copy, Show)
+pub struct Info {
+    pub format: baudio.Format
+    pub bits_per_sample: u64
+    pub frames: u64
+    priv min_block: u16
+    priv max_block: u16
+    priv min_size: u32
+    priv max_size: u32
+    priv first: u64
+}
+
+/// Parse the metadata directory without allocating or using the declared sample count as a size.
+pub fn probe(bytes: [u8]) -> Info fails { Error } {
+    if bytes.len() < 4 { fail .Truncated }
+    if !std.bytes.eq(bytes[..4], "fLaC") { fail .InvalidContainer }
+    let at = 4u64
+    let last = false
+    while !last {
+        if bytes.len() - at < 4 { fail .Truncated }
+        let kind = bytes[at] & 127
+        last = bytes[at] >= 128
+        let size = std.bytes.load_u24_be(bytes, at + 1).to_u64()
+        if at == 4 {
+            if kind != 0 || size != 34 { fail .InvalidMetadata }
+        } else if kind == 0 || kind == 127 || (kind == 2 && size < 4) || (kind == 3 && size % 18 != 0) {
+            fail .InvalidMetadata
+        }
+        at += 4
+        if size > bytes.len() - at { fail .Truncated }
+        at += size
+    }
+
+    let min_block = std.bytes.load_u16_be(bytes, 8)
+    let max_block = std.bytes.load_u16_be(bytes, 10)
+    let min_size = std.bytes.load_u24_be(bytes, 12)
+    let max_size = std.bytes.load_u24_be(bytes, 15)
+    let fields = std.bytes.load_u64_be(bytes, 18)
+    let channels = 1 + ((fields >> 41) & 7)
+    let sample_rate = (fields >> 44).to_u32()
+    let bits_per_sample = 1 + ((fields >> 36) & 31)
+    let frames = fields & 0x0fffffffff
+    if min_block < 16 || max_block < min_block || (max_size != 0 && min_size > max_size) ||
+       sample_rate == 0 || bits_per_sample < 4 { fail .InvalidMetadata }
+    Info {
+        format: baudio.Format { channels, sample_rate }, bits_per_sample, frames,
+        min_block, max_block, min_size, max_size, first: at
+    }
+}

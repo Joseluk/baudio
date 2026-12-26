@@ -1,0 +1,153 @@
+/// Read native FLAC from borrowed memory, one verified compressed frame at a time.
+namespace baudio.flac
+
+/// The decoder owns at most one block of signed samples. It borrows the encoded bytes.
+pub struct Decoder {
+    priv bytes: [u8]
+    priv info: Info
+    priv samples: Vec<i64>
+    priv at: u64
+    priv variable: bool = false
+    priv number: u64 = 0
+    priv total: u64 = 0
+    priv block: u64 = 0
+    priv used: u64 = 0
+    priv scale: f32
+}
+
+pub fn Decoder.open(bytes: [u8]) -> Decoder fails { Error } {
+    let info = probe(bytes)?
+    let count = info.max_block.to_u64() * info.format.channels
+    let scale = 1.0f32 / (1u64 << (info.bits_per_sample - 1)).to_f32()
+    Decoder { bytes, info, at: info.first, samples: Vec.filled(count, 0i64), scale }
+}
+
+pub fn Decoder.info(d: Decoder) -> Info { d.info }
+
+/// Position in PCM frames, excluding decoded samples still waiting in the current block.
+pub fn Decoder.position(d: Decoder) -> u64 { d.total - d.block + d.used }
+
+pub fn Decoder.reset(mut d: Decoder) {
+    d.at = d.info.first
+    d.number = 0
+    d.total = 0
+    d.block = 0
+    d.used = 0
+}
+
+/// Seek to an absolute PCM frame without allocating. Backward seeks outside the current
+/// block rescan from the first audio frame. Use this on the producer thread.
+pub fn Decoder.seek(mut d: Decoder, frame: u64) fails { Error } {
+    if d.info.frames != 0 && frame > d.info.frames { fail .InvalidFrame }
+    if frame < d.total - d.block { d.reset() }
+    while frame > d.total {
+        if !next_block(mut d)? {
+            d.used = d.block
+            fail .InvalidFrame
+        }
+    }
+    d.used = frame - (d.total - d.block)
+}
+
+priv fn next_block(mut d: Decoder) -> bool fails { Error } {
+    if d.at == d.bytes.len() {
+        if d.number == 0 { fail .Truncated }
+        return false
+    }
+
+    let result = unpack(d.bytes, d.at, d.info, mut d.samples)?
+    let h = result.0
+    let end = result.1
+    if d.number > 0 && h.variable != d.variable { fail .InvalidHeader }
+    if h.number != (if h.variable { d.total } else { d.number }) { fail .InvalidHeader }
+    let total = d.total + h.block
+    if total > 0x0fffffffff || (d.info.frames != 0 && total > d.info.frames) { fail .FrameCount }
+
+    let size = end - d.at
+    if size < d.info.min_size.to_u64() || (d.info.max_size != 0 && size > d.info.max_size.to_u64()) {
+        fail .InvalidHeader
+    }
+    let last = end == d.bytes.len()
+    if !last && (h.block < d.info.min_block.to_u64() || (!h.variable && h.block != d.info.max_block.to_u64())) {
+        fail .InvalidHeader
+    }
+    if d.info.frames != 0 && last != (total == d.info.frames) { fail .FrameCount }
+    if h.assignment >= 8 { reconstruct_stereo(mut d.samples, h, d.info.bits_per_sample)? }
+
+    d.at = end
+    d.variable = h.variable
+    d.number += 1
+    d.total = total
+    d.block = h.block
+    d.used = 0
+    true
+}
+
+priv fn unpack(bytes: [u8], start: u64, info: Info, mut storage: Vec<i64>) -> (Header, u64) fails { Error } {
+    // Bound a corrupt unary run even if a huge file declares no maximum frame size.
+    let limit = if info.max_size == 0 { 0xffffffu64 } else { info.max_size.to_u64() }
+    let bits = Bits { bytes: bytes[..std.num.min(bytes.len(), start + limit)], next: start }
+    let h = read_header(mut bits, info)?
+    let samples = storage.view_of_mut()
+    for c in 0..info.format.channels {
+        let side = (c == 0 && h.assignment == 9) || (c == 1 && (h.assignment == 8 || h.assignment == 10))
+        let width = if side { info.bits_per_sample + 1 } else { info.bits_per_sample }
+        subframe(mut bits, mut samples[c * h.block..(c + 1) * h.block], width)?
+    }
+    let padding = bits.left
+    if take_bits(mut bits, padding)? != 0 { fail .InvalidSubframe }
+    let expected = crc16(bytes[start..bits.next])
+    if take_bits(mut bits, 16)?.to_u16() != expected { fail .Checksum }
+    (h, bits.next)
+}
+
+/// Return the number of complete PCM frames written. Leave the unused suffix untouched.
+/// The header and data CRCs are checked before releasing any samples from each FLAC frame.
+pub fn Decoder.read_into(mut d: Decoder, mut output: [f32]) -> u64 fails { Error } {
+    let channels = d.info.format.channels
+    if output.len() % channels != 0 { fail .PartialFrame }
+    let frames = output.len() / channels
+    let written = 0u64
+    while written < frames {
+        if d.used == d.block && !next_block(mut d)? { break }
+        let count = std.num.min(frames - written, d.block - d.used)
+        for i in 0..count {
+            for c in 0..channels {
+                output[(written + i) * channels + c] = d.samples[c * d.block + d.used + i].to_f32() * d.scale
+            }
+        }
+        d.used += count
+        written += count
+    }
+    written
+}
+
+/// Decode off the audio thread. Limit the final float PCM size in bytes and check STREAMINFO MD5
+/// when present. The checksum uses the original signed integers, including any bits lost to f32.
+pub fn decode(bytes: [u8], max_bytes: u64) -> baudio.Clip fails { Error } {
+    let d = Decoder.open(bytes)?
+    let channels = d.info.format.channels
+    let max_frames = max_bytes / 4 / channels
+    if d.info.frames > max_frames { fail .TooLarge }
+    let digest = bytes[26..42]
+    let verify = false
+    for byte in digest { if byte != 0 { verify = true } }
+    let width = (d.info.bits_per_sample + 7) / 8
+    let raw: Vec<u8> = []
+    let output: Vec<f32> = []
+    while next_block(mut d)? {
+        if d.total > max_frames { fail .TooLarge }
+        for i in 0..d.block {
+            for c in 0..channels {
+                let value = d.samples[c * d.block + i]
+                if verify {
+                    for j in 0..width { raw.push((value.to_u64() >> (8 * j)).to_u8()) }
+                }
+                output.push(value.to_f32() * d.scale)
+            }
+        }
+    }
+    if verify && !std.bytes.eq(std.crypto.md5(raw.view_of()), digest) { fail .Checksum }
+    let .Ok(clip) = try baudio.Clip.new(d.info.format, move output) else { fail .InvalidSample }
+    move clip
+}

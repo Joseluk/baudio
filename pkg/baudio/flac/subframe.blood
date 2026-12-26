@@ -1,0 +1,112 @@
+/// Independent channel reconstruction, RFC 9639 section 9.2.
+namespace baudio.flac
+
+priv fn fits(value: i64, width: u64) -> bool {
+    let edge = 1i64 << (width - 1).to_i64()
+    value >= -edge && value < edge
+}
+
+priv fn rice(mut bits: Bits, parameter: u64) -> i64 fails { Error } {
+    let quotient = unary(mut bits, 0xfffffffeu64 >> parameter)?
+    let folded = (quotient << parameter) | take_bits(mut bits, parameter)?
+    if folded > 0xfffffffe { fail .InvalidResidual }
+    let magnitude = (folded >> 1).to_i64()
+    if (folded & 1) == 0 { magnitude } else { -magnitude - 1 }
+}
+
+priv fn residuals(mut bits: Bits, mut output: [i64], order: u64) fails { Error } {
+    let method = take_bits(mut bits, 2)?
+    if method > 1 { fail .InvalidResidual }
+    let width = 4 + method
+    let escape = (1u64 << width) - 1
+    let partitions = 1u64 << take_bits(mut bits, 4)?
+    let count = output.len() / partitions
+    // Some FFmpeg streams use all of partition zero for warm-up samples. Its Rice
+    // parameter is still present. A smaller partition would overlap the predictor.
+    if output.len() % partitions != 0 || count < order { fail .InvalidResidual }
+    let first = order
+    for p in 0..partitions {
+        let parameter = take_bits(mut bits, width)?
+        let end = (p + 1) * count
+        if parameter == escape {
+            let raw = take_bits(mut bits, 5)?
+            for i in first..end { output[i] = signed_bits(mut bits, raw)? }
+        } else {
+            for i in first..end { output[i] = rice(mut bits, parameter)? }
+        }
+        first = end
+    }
+}
+
+priv fn predict(mut bits: Bits, mut output: [i64], width: u64, kind: u64) fails { Error } {
+    let fixed = kind <= 12
+    let order = if fixed { kind - 8 } else { kind - 31 }
+    if order >= output.len() { fail .InvalidSubframe }
+    for i in 0..order { output[i] = signed_bits(mut bits, width)? }
+
+    let shift = 0u64
+    let coefficients: [i64; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    if fixed {
+        // The fixed predictors are the first four backward finite differences.
+        coefficients[0] = order.to_i64()
+        if order == 2 { coefficients[1] = -1 }
+        if order == 3 { coefficients[1] = -3; coefficients[2] = 1 }
+        if order == 4 { coefficients[1] = -6; coefficients[2] = 4; coefficients[3] = -1 }
+    } else {
+        let precision = take_bits(mut bits, 4)? + 1
+        shift = take_bits(mut bits, 5)?
+        if precision > 15 || shift > 15 { fail .InvalidSubframe }
+        for i in 0..order { coefficients[i] = signed_bits(mut bits, precision)? }
+    }
+    residuals(mut bits, mut output, order)?
+    for i in order..output.len() {
+        // Earlier samples have already been range-checked. Even 32 products of a signed
+        // 33-bit side sample and a 15-bit coefficient fit in a signed 64-bit accumulator.
+        let sum = 0i64
+        for j in 0..order { sum += coefficients[j] * output[i - 1 - j] }
+        let value = output[i] + (sum >> shift.to_i64())
+        if !fits(value, width) { fail .InvalidSample }
+        output[i] = value
+    }
+}
+
+priv fn subframe(mut bits: Bits, mut output: [i64], depth: u64) fails { Error } {
+    if take_bits(mut bits, 1)? != 0 { fail .InvalidSubframe }
+    let kind = take_bits(mut bits, 6)?
+    let wasted = if take_bits(mut bits, 1)? != 0 { 1 + unary(mut bits, depth - 1)? } else { 0 }
+    if wasted >= depth { fail .InvalidSubframe }
+    let width = depth - wasted
+    if kind == 0 {
+        let value = signed_bits(mut bits, width)?
+        std.slice.fill(mut output, value)
+    } else if kind == 1 {
+        for sample in mut output { sample = signed_bits(mut bits, width)? }
+    } else if (kind >= 8 && kind <= 12) || kind >= 32 {
+        predict(mut bits, mut output, width, kind)?
+    } else {
+        fail .InvalidSubframe
+    }
+    if wasted > 0 {
+        for sample in mut output { sample <<= wasted.to_i64() }
+    }
+}
+
+priv fn reconstruct_stereo(mut samples: Vec<i64>, header: Header, depth: u64) fails { Error } {
+    for i in 0..header.block {
+        let a = samples[i]
+        let b = samples[header.block + i]
+        let pair = match header.assignment {
+            8 => (a, a - b),
+            9 => (a + b, b),
+            _ => {
+                // Mid is floor((left + right) / 2), including for odd negative sums.
+                let right = a - (b >> 1)
+                (right + b, right)
+            }
+        }
+        if !fits(pair.0, depth) || !fits(pair.1, depth) { fail .InvalidSample }
+        samples[i] = pair.0
+        samples[header.block + i] = pair.1
+    }
+}

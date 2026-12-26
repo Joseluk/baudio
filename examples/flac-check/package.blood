@@ -1,0 +1,7 @@
+Package {
+    name: "flac-check"
+    src: "."
+    entry: "flac_check.main"
+    deps: [Dep { name: "baudio" }, Dep { name: "baudio.flac" }]
+    caps: [.Stdio]
+}

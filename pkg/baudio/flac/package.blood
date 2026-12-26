@@ -1,0 +1,7 @@
+/// A native FLAC reader, independent of files and devices.
+Package {
+    name: "baudio.flac"
+    src: "."
+    deps: [Dep { name: "baudio" }]
+    caps: []
+}

@@ -1,0 +1,161 @@
+namespace baudio.flac
+
+// Build small native streams in memory. All examples are constant levels or impulses.
+priv fn metadata(frames: u64, channels: u64, depth: u64) -> Vec<u8> {
+    let bytes = Vec.filled(42, 0u8)
+    bytes.put_u32_be(0, 0x664c6143)
+    bytes[4] = 128
+    bytes[7] = 34
+    bytes.put_u16_be(8, 16)
+    bytes.put_u16_be(10, 16)
+    bytes.put_u64_be(18, (48000u64 << 44) | ((channels - 1) << 41) | ((depth - 1) << 36) | frames)
+    move bytes
+}
+
+priv fn append_frame(mut bytes: Vec<u8>, variable: bool, number: u8, count: u8, assignment: u8, data: [u8]) {
+    let start = bytes.len()
+    bytes.push(255)
+    bytes.push(if variable { 249 } else { 248 })
+    bytes.push(0x60)
+    bytes.push(assignment << 4)
+    bytes.push(number)
+    bytes.push(count - 1)
+    let header = crc8(bytes.view_of()[start..])
+    bytes.push(header)
+    for x in data { bytes.push(x) }
+    let footer = crc16(bytes.view_of()[start..])
+    bytes.push_u16_be(footer)
+}
+
+priv fn stepped(variable: bool) -> Vec<u8> {
+    let file = metadata(35, 2, 16)
+    append_frame(mut file, variable, 0, 16, 1, [0, 0x80, 0, 0, 0x40, 0])
+    append_frame(mut file, variable, if variable { 16 } else { 1 }, 16, 1, [0, 0, 0, 0, 0, 0])
+    append_frame(mut file, variable, if variable { 32 } else { 2 }, 3, 1, [0, 0x20, 0, 0, 0xc0, 0])
+    move file
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn pull(mut reader: Decoder, mut dst: [f32]) -> u64 fails { Error } {
+    reader.read_into(mut dst)?
+}
+
+test "fixed and variable streams cross frame boundaries and reset without allocating" {
+    for variable in [true, false] {
+        let bytes = stepped(variable)
+        let info = probe(bytes)?
+        assert info.frames == 35 && info.bits_per_sample == 16 && info.format == baudio.Format {}
+        let reader = Decoder.open(bytes)?
+        let clip = decode(bytes, 280)?
+        assert clip.frames() == 35 && clip.format() == baudio.Format {}
+        assert (try decode(bytes, 279)) is .Err(.TooLarge)
+        let dst = Vec.filled(80, 2.0f32)
+        let out = dst.view_of_mut()
+        assert (try pull(mut reader, mut out[..1])) is .Err(.PartialFrame)
+        assert pull(mut reader, mut out[..0])? == 0
+        assert pull(mut reader, mut out[..22])? == 11
+        assert reader.position() == 11
+        assert pull(mut reader, mut out[22..])? == 24
+        assert reader.position() == 35 && pull(mut reader, mut out)? == 0
+        for i in 0..70 { assert out[i] == clip.samples()[i] }
+        assert out[0] == -1.0 && out[31] == 0.5
+        assert out[32] == 0.0 && out[63] == 0.0
+        assert out[64] == 0.25 && out[69] == -0.5 && out[70] == 2.0
+        reader.reset()
+        assert reader.position() == 0 && pull(mut reader, mut out)? == 35
+    }
+}
+
+test "a zero STREAMINFO count does not bypass the sample budget" {
+    let bytes = stepped(false)
+    bytes[25] = 0
+    assert probe(bytes)?.frames == 0
+    assert (try decode(bytes, 256)) is .Err(.TooLarge)
+    assert decode(bytes, 280)?.frames() == 35
+    bytes[25] = 34
+    assert (try decode(bytes, 280)) is .Err(.FrameCount)
+    bytes[25] = 36
+    assert (try decode(bytes, 288)) is .Err(.FrameCount)
+}
+
+test "seeks reuse the current block, restart earlier blocks and bound unknown durations" {
+    let bytes = stepped(true)
+    let reader = Decoder.open(bytes)?
+    let dst: [f32; 2] = [9.0, 9.0]
+    reader.seek(34)?
+    assert pull(mut reader, mut dst)? == 1 && dst[0] == 0.25
+    reader.seek(32)?
+    assert pull(mut reader, mut dst)? == 1 && dst[1] == -0.5
+    reader.seek(6)?
+    assert pull(mut reader, mut dst)? == 1 && dst[0] == -1.0
+    assert (try reader.seek(36)) is .Err(.InvalidFrame)
+    assert reader.position() == 7
+    reader.seek(35)?
+    assert pull(mut reader, mut dst)? == 0
+    let unknown = stepped(true)
+    unknown[25] = 0
+    let stream = Decoder.open(unknown)?
+    assert (try stream.seek(std.u64.MAX)) is .Err(.InvalidFrame)
+    assert stream.position() == 35
+}
+
+test "header CRC, padded frame CRC and original integer MD5 are checked independently" {
+    assert crc8("123456789") == 0xf4 && crc16("123456789") == 0xfee8
+    let bytes = metadata(3, 1, 8)
+    append_frame(mut bytes, false, 0, 3, 0, [2, 128, 0, 64])
+    let digest = std.crypto.md5([128, 0, 64])
+    for i in 0..16 { bytes[26 + i] = digest[i] }
+    let clip = decode(bytes, 12)?
+    assert clip.samples()[0] == -1.0 && clip.samples()[1] == 0.0 && clip.samples()[2] == 0.5
+    for i in [26u64, 48, 51, 54] {
+        bytes[i] ^= 1
+        assert (try decode(bytes, 12)) is .Err(.Checksum)
+        bytes[i] ^= 1
+    }
+    bytes[51] ^= 1
+    let reader = Decoder.open(bytes)?
+    let dst: [f32; 3] = [8.0, 8.0, 8.0]
+    assert (try reader.read_into(mut dst)) is .Err(.Checksum)
+    assert dst[0] == 8.0 && dst[2] == 8.0 && reader.position() == 0
+}
+
+test "untrusted metadata and every truncated prefix of a counted stream fail safely" {
+    let bytes = stepped(false)
+    for i in 0..bytes.len() {
+        assert (try decode(bytes.view_of()[..i], 1024)) is .Err(_)
+    }
+    for i in 0..bytes.len() {
+        for bit in 0u8..8 {
+            let mask = 1u8 << bit
+            bytes[i] ^= mask
+            if (try decode(bytes, 280)) is .Ok(clip) {
+                assert clip.samples().len() <= 70 && clip.frames() != 0
+            }
+            bytes[i] ^= mask
+        }
+    }
+    bytes.put_u16_be(10, 15)
+    assert (try probe(bytes)) is .Err(.InvalidMetadata)
+    bytes.put_u16_be(10, 16)
+    bytes[4] = 0
+    bytes[42] = 0x80
+    assert (try probe(bytes)) is .Err(.InvalidMetadata)
+}
+
+test "metadata skipping, frame numbering and stream boundaries are checked" {
+    let bytes = metadata(1, 1, 16)
+    bytes[4] = 0
+    bytes.push(129)
+    bytes.push_u24_be(3)
+    bytes.push_u24_be(0)
+    append_frame(mut bytes, false, 0, 1, 0, [0, 0x40, 0])
+    assert decode(bytes, 4)?.samples()[0] == 0.5
+    let wrong = metadata(17, 1, 16)
+    append_frame(mut wrong, false, 0, 16, 0, [0, 0, 0])
+    append_frame(mut wrong, false, 2, 1, 0, [0, 0, 0])
+    assert (try decode(wrong, 68)) is .Err(.InvalidHeader)
+    let mixed = metadata(17, 1, 16)
+    append_frame(mut mixed, true, 0, 16, 0, [0, 0, 0])
+    append_frame(mut mixed, false, 1, 1, 0, [0, 0, 0])
+    assert (try decode(mixed, 68)) is .Err(.InvalidHeader)
+}
