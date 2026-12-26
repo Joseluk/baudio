@@ -29,6 +29,7 @@ jobs:
       - run: blood test --release
       - name: Compare offline samples with miniaudio
         run: |
+          python3 -m unittest discover -s tools -p 'test_compare.py'
           mkdir -p target
           blood build samples.main --release -o target/samples
           python3 tools/compare.py --candidate target/samples

@@ -184,6 +184,30 @@ static void resample(const char *name, ma_uint32 rate_in, ma_uint32 rate_out)
     ma_linear_resampler_uninit(&r, NULL);
 }
 
+static void pcm(const char *name, ma_format format)
+{
+    float input[53], decoded[53];
+    uint32_t packed[53] = {0};
+    for (int i = 0; i < 53; ++i) input[i] = sample(9, i) * 2;
+    input[0] = -1;
+    input[1] = 1;
+    input[2] = 0;
+    input[3] = 0.1f;
+    input[4] = -0.1f;
+    ma_pcm_convert(packed, format, input, ma_format_f32, 53, ma_dither_mode_none);
+    ma_pcm_convert(decoded, ma_format_f32, packed, format, 53, ma_dither_mode_none);
+    const uint8_t *bytes = (const uint8_t *)packed;
+    unsigned width = ma_get_bytes_per_sample(format);
+    for (int i = 0; i < 53; ++i) {
+        uint32_t word = 0;
+        for (unsigned j = 0; j < width; ++j) word |= (uint32_t)bytes[i * width + j] << (8 * j);
+        printf("packed-%s %" PRIu32 "\n", name, word);
+    }
+    char label[32];
+    snprintf(label, sizeof label, "decoded-%s", name);
+    emit(label, decoded, 53);
+}
+
 int main(void)
 {
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
@@ -192,5 +216,10 @@ int main(void)
     positions();
     resample("upsample", 44100, 48000);
     resample("downsample", 48000, 32000);
+    pcm("u8", ma_format_u8);
+    pcm("s16", ma_format_s16);
+    pcm("s24", ma_format_s24);
+    pcm("s32", ma_format_s32);
+    pcm("f32", ma_format_f32);
     return fflush(stdout) == 0 && !ferror(stdout) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

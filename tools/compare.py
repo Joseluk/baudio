@@ -1,4 +1,4 @@
-"""Compare an offline mixer executable with pinned miniaudio, one f32 sample per line."""
+"""Compare offline PCM, mixing and spatial outputs with pinned miniaudio."""
 
 import argparse
 import hashlib
@@ -31,9 +31,14 @@ CASES = [
     ("upsample", 53, 2),
     ("downsample", 53, 2),
 ]
+for encoding in ("u8", "s16", "s24", "s32", "f32"):
+    CASES.extend([(f"packed-{encoding}", 53, 1), (f"decoded-{encoding}", 53, 1)])
 
 
 def build_reference(directory, header, clang, native):
+    revision = TOOLS.parent / "pkg" / "baudio" / "lib.blood"
+    if f'MINIAUDIO_REVISION: str = "{REVISION}"' not in revision.read_text(encoding="utf-8"):
+        raise ValueError("the reference commit differs from baudio.MINIAUDIO_REVISION")
     if header is None:
         with urllib.request.urlopen(URL, timeout=30) as response:
             data = response.read()
@@ -77,6 +82,9 @@ def run(executable, source):
             bits = int(digits)
             if bits > 0xFFFFFFFF:
                 raise ValueError(f"{where}: {bits} exceeds u32 range")
+            if name.startswith("packed-"):
+                samples[name].append(bits)
+                continue
             value, = struct.unpack("<f", struct.pack("<I", bits))
             if not math.isfinite(value):
                 raise ValueError(f"{where}: non-finite value {value}")
@@ -92,13 +100,16 @@ def compare(reference, candidate):
     for name, frames, channels in CASES:
         errors = [abs(a - b) for a, b in zip(reference[name], candidate[name])]
         worst = max(errors)
-        summary = f"{name}: {frames * channels} samples, max absolute error {worst:.9g}"
-        if worst > TOLERANCE:
+        packed = name.startswith("packed-")
+        limit = 0 if packed else TOLERANCE
+        units = "words" if packed else "values"
+        summary = f"{name}: {frames * channels} {units}, max absolute error {worst:.9g}"
+        if worst > limit:
             failed = True
             i = errors.index(worst)
             frame, channel = divmod(i, channels)
-            print(f"FAIL {summary} > {TOLERANCE:g} at frame {frame}, channel {channel}: "
-                  f"miniaudio {reference[name][i]:.9g}, candidate {candidate[name][i]:.9g}")
+            print(f"FAIL {summary} > {limit:g} at frame {frame}, channel {channel}: "
+                  f"miniaudio {reference[name][i]}, candidate {candidate[name][i]}")
         else:
             print(f"PASS {summary}")
     return int(failed)

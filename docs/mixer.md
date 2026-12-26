@@ -77,6 +77,11 @@ The spatial case checks two speaker gains and the Doppler ratio at nine placemen
 `lpfOrder = 0`. The Blood driver prepends one silent source frame to match the initial history
 of that interpolator. This isolates rate conversion and interpolation from anti-alias filtering.
 
+Five PCM cases compare the exact packed words from the Blood WAV writer with the result of
+`ma_pcm_convert`, then compare the WAV reader's floats with miniaudio's decoded samples.
+There are 53 samples per encoding, including positive and negative headroom. The integer modes
+use no dither. Packed words must match bit for bit, including float32.
+
 By default the reference uses miniaudio's portable scalar math (`MA_NO_SSE2`, `MA_NO_AVX2`,
 `MA_NO_NEON`). To check CPU-specific behavior, add `--native-reference`. On x86 the latter
 can exceed the same strict tolerance for spatial gains because `ma_rsqrtf` uses approximate
