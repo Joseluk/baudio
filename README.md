@@ -40,6 +40,8 @@ Experimental. The public API can change.
 
 - Multiple voices share PCM clips. Each has a cursor, gain, stereo pan, pitch, delay, loop and linear fade.
 - Nested buses control groups and the master. Blocks can have any whole number of frames.
+- A [filtered streaming resampler](docs/mixer.md#filtered-streams) reports consumed and
+  written frames for each pair of input and output buffers.
 - [Spatial voices](docs/spatial.md) follow a listener with distance and angular attenuation,
   speaker gains and Doppler shift.
 - [PCM and WAV](docs/wav.md) handle U8, S16, S24, S32 and float32 in memory, as a whole

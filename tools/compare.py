@@ -30,6 +30,8 @@ CASES = [
     ("space", 9, 3),  # left, right, Doppler ratio
     ("upsample", 53, 2),
     ("downsample", 53, 2),
+    ("filtered-up", 53, 2),
+    ("filtered-down", 53, 2),
 ]
 for encoding in ("u8", "s16", "s24", "s32", "f32"):
     CASES.extend([(f"packed-{encoding}", 53, 1), (f"decoded-{encoding}", 53, 1)])

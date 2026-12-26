@@ -52,6 +52,31 @@ until the end of a one-shot or interpolates toward the first sample of a loop. T
 starts at source frame zero. This low-latency path has no anti-aliasing filter, so downsampling can
 alias. It has different delay and filtering from miniaudio's default resampler.
 
+## Filtered streams
+
+For rate conversion of a continuous stream, construct `Resampler.new(input_format, output_rate)`
+once. Its four-pole Butterworth filter runs before downsampling or after upsampling, matching
+miniaudio's default linear resampler. Rates can differ by up to 256 times. The channel count stays
+fixed and each channel has independent history. Use this converter in front of a queue, or for
+offline preparation of clips. It is separate from the per-voice pitch control.
+
+```blood
+let converter = baudio.Resampler.new(.{ channels: 2, sample_rate: 44100 }, 48000)?
+let need = converter.required_input_frames(256)
+let input = Vec.filled(need * 2, 0.0f32)
+let output = Vec.filled(512, 0.0f32)
+let dst = output.view_of_mut()
+let progress = converter.process(input.view_of(), mut dst)?
+assert progress.written == 256
+```
+
+Advance the two buffers by `consumed` and `written` frames respectively, even when either is zero.
+An output block can end before all input has been consumed. Conversely, upsampling can produce
+more frames from history alone. A partial input or output frame fails before any state change,
+as do non-finite samples in the consumed prefix. Unwritten output stays untouched.
+The history starts with one silent input frame, even at equal rates. Feed explicit zeros at the
+end if the delayed samples or filter tail matter. `reset` clears the clock and filter state.
+
 ## Buses
 
 `BusId.master()` is the default output. `add_bus(parent)` allocates a 128-frame scratch block
@@ -76,6 +101,8 @@ The spatial case checks two speaker gains and the Doppler ratio at nine placemen
 44,100 → 48,000 Hz and 48,000 → 32,000 Hz. The reference uses `ma_linear_resampler` with
 `lpfOrder = 0`. The Blood driver prepends one silent source frame to match the initial history
 of that interpolator. This isolates rate conversion and interpolation from anti-alias filtering.
+Two more cases compare the streaming converter at 44,100 → 48,000 and 48,000 → 16,000 Hz
+with miniaudio's default fourth-order filter and its original startup history.
 
 Five PCM cases compare the exact packed words from the Blood WAV writer with the result of
 `ma_pcm_convert`, then compare the WAV reader's floats with miniaudio's decoded samples.

@@ -1,0 +1,98 @@
+namespace baudio
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn convert_block(mut r: Resampler, src: [f32], mut dst: [f32]) -> Progress fails { Error } {
+    r.process(src, mut dst)?
+}
+
+test "a downsampling step can consume input before the next output is ready" {
+    let r = Resampler.new(.{ channels: 1 }, 16000)?
+    assert r.required_input_frames(0) == 0 && r.required_input_frames(2) == 4
+    assert r.required_input_frames(std.u64.MAX) == std.u64.MAX
+    let dst: [f32; 2] = [9.0, 9.0]
+    assert convert_block(mut r, [1.0, 0.0], mut dst)? == Progress { consumed: 2, written: 1 }
+    assert dst[0] == 0.0 && dst[1] == 9.0
+    assert r.required_input_frames(1) == 2
+    assert convert_block(mut r, [0.0], mut dst)? == Progress { consumed: 1, written: 0 }
+    assert convert_block(mut r, [0.0], mut dst)? == Progress { consumed: 1, written: 1 }
+    assert dst[0] > 0.0 && dst[1] == 9.0
+}
+
+test "upsampling can produce a frame from history with no new input" {
+    let r = Resampler.new(.{ channels: 1, sample_rate: 24000 }, 48000)?
+    let dst: [f32; 1] = [8.0]
+    assert convert_block(mut r, [1.0], mut dst[..0])? == Progress { consumed: 0, written: 0 }
+    assert convert_block(mut r, [1.0], mut dst)? == Progress { consumed: 1, written: 1 }
+    assert dst[0] == 0.0
+    assert r.required_input_frames(1) == 0
+    assert convert_block(mut r, [], mut dst)? == Progress { consumed: 0, written: 1 }
+    assert dst[0] > 0.0
+    assert convert_block(mut r, [], mut dst)? == Progress { consumed: 0, written: 0 }
+}
+
+test "rate conversion is invariant to input and output splits and reset clears IIR memory" {
+    let src = Vec.filled(800, 0.0f32)
+    for i in 0..400 { src[2 * i] = ((i * 73 % 127).to_f32() - 63.0) / 64.0 }
+    for rate in [32000u32, 44100, 48000, 88200] {
+        let r = Resampler.new(.{}, rate)?
+        let expected = Vec.filled(1024, 17.0f32)
+        let all = expected.view_of_mut()
+        let total = convert_block(mut r, src.view_of(), mut all)?
+        r.reset()
+        let actual = Vec.filled(1024, 17.0f32)
+        let consumed = 0u64
+        let written = 0u64
+        for turn in 0..1024 {
+            if written == total.written && consumed == total.consumed { break }
+            let a = std.num.min(consumed + 1 + turn % 5, 400)
+            let b = std.num.min(written + 1 + turn % 7, 512)
+            let part = actual.slice_mut(2 * written, 2 * b)
+            let count = convert_block(mut r, src.view_of()[2 * consumed..2 * a], mut part)?
+            assert count.consumed + count.written > 0
+            consumed += count.consumed
+            written += count.written
+        }
+        assert total == Progress { consumed, written }
+        for i in 0..1024 { assert expected[i].to_bits() == actual[i].to_bits() }
+        for i in 0..written { assert expected[2 * i + 1] == 0.0 }
+    }
+}
+
+test "the low-pass filter rejects a Nyquist alternation while preserving DC" {
+    let r = Resampler.new(.{}, 24000)?
+    let input = Vec.filled(1024, 1.0f32)
+    for i in 0..256 { input[4 * i + 1] = -1.0 }
+    let output = Vec.filled(512, 0.0f32)
+    let dst = output.view_of_mut()
+    let progress = convert_block(mut r, input.view_of(), mut dst)?
+    assert progress.written == 256
+    for i in 32..256 {
+        assert (dst[2 * i] - 1.0).abs() < 0.00001
+        assert dst[2 * i + 1].abs() < 0.00001
+    }
+}
+
+test "a resampler rejects invalid rates, partial frames and nonfinite samples before advancing" {
+    assert (try Resampler.new(.{}, 0)) is .Err(.InvalidFormat)
+    assert (try Resampler.new(.{}, 1)) is .Err(.InvalidFormat)
+    let r = Resampler.new(.{}, 48000)?
+    let dst: [f32; 2] = [5.0, 4.0]
+    assert (try r.process([1.0], mut dst)) is .Err(.PartialFrame)
+    assert (try r.process([1.0, 2.0], mut dst[..1])) is .Err(.PartialFrame)
+    assert (try r.process([1.0, std.f32.from_bits(0x7f800000)], mut dst)) is .Err(.InvalidSample)
+    assert dst[0] == 5.0 && dst[1] == 4.0
+    let _ = r.process([1.0, -0.5], mut dst)?
+    assert dst[0] == 0.0 && dst[1] == 0.0
+    let _ = r.process([0.0, 0.0], mut dst)?
+    assert dst[0] == 1.0 && dst[1] == -0.5
+}
+
+test "sample validation stops at the last frame the caller can consume" {
+    let r = Resampler.new(.{ channels: 1 }, 48000)?
+    let dst: [f32; 1] = [8.0]
+    let nan = std.f32.from_bits(0x7fc00000)
+    assert r.process([1.0, nan], mut dst)? == Progress { consumed: 1, written: 1 }
+    assert (try r.process([nan], mut dst)) is .Err(.InvalidSample)
+    assert r.process([0.0], mut dst)? == Progress { consumed: 1, written: 1 }
+    assert dst[0] == 1.0
+}

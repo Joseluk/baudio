@@ -163,18 +163,18 @@ static void positions(void)
     ma_spatializer_listener_uninit(&listener, NULL);
 }
 
-static void resample(const char *name, ma_uint32 rate_in, ma_uint32 rate_out)
+static void resample(const char *name, ma_uint32 rate_in, ma_uint32 rate_out, int filter)
 {
     ma_linear_resampler r;
     ma_linear_resampler_config cfg = ma_linear_resampler_config_init(ma_format_f32, 2, rate_in, rate_out);
-    cfg.lpfOrder = 0;  /* Isolate the linear interpolation and its clock. */
+    if (!filter) cfg.lpfOrder = 0;  /* Isolate the linear interpolation and its clock. */
     check(ma_linear_resampler_init(&cfg, NULL, &r));
-    float input[200];
-    for (int i = 0; i < 200; ++i) input[i] = sample(8, i);
+    float input[400];
+    for (int i = 0; i < 400; ++i) input[i] = sample(8, i);
     ma_uint64 offset = 0;
     for (size_t b = 0; b < sizeof blocks / sizeof blocks[0]; ++b) {
         float output[max_block * 2];
-        ma_uint64 available = 100 - offset;
+        ma_uint64 available = 200 - offset;
         ma_uint64 count = blocks[b];
         check(ma_linear_resampler_process_pcm_frames(&r, input + 2 * offset, &available, output, &count));
         if (count != (ma_uint64)blocks[b]) exit(EXIT_FAILURE);
@@ -214,8 +214,10 @@ int main(void)
         render(&cases[i]);
     }
     positions();
-    resample("upsample", 44100, 48000);
-    resample("downsample", 48000, 32000);
+    resample("upsample", 44100, 48000, 0);
+    resample("downsample", 48000, 32000, 0);
+    resample("filtered-up", 44100, 48000, 1);
+    resample("filtered-down", 48000, 16000, 1);
     pcm("u8", ma_format_u8);
     pcm("s16", ma_format_s16);
     pcm("s24", ma_format_s24);

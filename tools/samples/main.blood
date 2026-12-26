@@ -69,6 +69,24 @@ priv fn resample(name: str, rate_in: u32, rate_out: u32)
     emit(name, mut mixer)?
 }
 
+priv fn filtered(name: str, rate_in: u32, rate_out: u32)
+    needs { std.sys.Stdio } fails { baudio.Error, std.sys.IoError } {
+    let converter = baudio.Resampler.new(.{ sample_rate: rate_in }, rate_out)?
+    let pcm = Vec.filled(400, 0.0f32)
+    for i in 0..400 {
+        pcm[i] = (((i * 37 + 8 * 13) % 97).to_f32() - 48.0) / 64.0
+    }
+    let storage = Vec.filled(46, 0.0f32)
+    let offset = 0u64
+    for count in [1u64, 3, 7, 2, 17, 23] {
+        let output = storage.slice_mut(0, 2 * count)
+        let done = converter.process(pcm.view_of()[offset..], mut output)?
+        assert done.written == count
+        offset += done.consumed * 2
+        for value in output { std.sys.Stdio.write_out("$name ${value.to_bits()}\n")? }
+    }
+}
+
 priv fn pcm(name: str, encoding: baudio.Encoding)
     needs { std.sys.Stdio } fails { baudio.Error, baudio.WavError, std.sys.IoError } {
     let input = Vec.filled(53, 0.0f32)
@@ -127,6 +145,8 @@ pub fn main() needs { std.sys.Stdio } fails { baudio.Error, baudio.WavError, std
     positions()?
     resample("upsample", 44100, 48000)?
     resample("downsample", 48000, 32000)?
+    filtered("filtered-up", 44100, 48000)?
+    filtered("filtered-down", 48000, 16000)?
     pcm("u8", .U8)?
     pcm("s16", .S16)?
     pcm("s24", .S24)?

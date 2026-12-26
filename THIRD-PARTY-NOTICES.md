@@ -11,7 +11,9 @@ and linear ramp calculations in `pkg/baudio` adapt `ma_mix_pcm_frames_f32`, `ma_
 The models in `pkg/baudio/spatial` adapt the attenuation, speaker vectors, cone gain and
 Doppler calculations of `ma_spatializer`. The scaling and truncation rules in
 `pkg/baudio/encoding.blood` follow the scalar `ma_pcm_*_to_f32__reference` and
-`ma_pcm_f32_to_*__reference` functions with no dither. The test program in
+`ma_pcm_f32_to_*__reference` functions with no dither. `pkg/baudio/resampler.blood`
+adapts the clock and low-pass stages of `ma_linear_resampler`, `ma_lpf`, `ma_lpf2` and
+`ma_biquad`. The test program in
 `tools/reference` calls the original implementation separately. The header is downloaded only for comparison.
 
 ```text
