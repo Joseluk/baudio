@@ -201,3 +201,36 @@ test "read a 16-byte IEEE float format without fact" {
     let clip = decode_wav(bytes)?
     assert clip.frames() == 1 && clip.samples()[0] == -2.0
 }
+
+test "bounded decoding rejects expansion before allocation and feeds the mixer" {
+    let pcm = Clip.new(.{ channels: 1, sample_rate: 24000 }, [1.0, 0.0, -0.5])?
+    let bytes = encode_wav(pcm, .F32)?
+    let wav = Wav.parse(bytes)?
+    assert (try wav.decode(11)) is .Err(.TooLarge)
+    let mix = Mixer.new(.{}, 1)?
+    let id = mix.add(wav.decode(12)?)?
+    let _ = mix.play(id, .{ pan: -1.0, volume: 0.5 })?
+    assert block(mut mix, 3)? == [0.5, 0.0, 0.25, 0.0, 0.0, 0.0]
+    assert block(mut mix, 4)? == [-0.125, 0.0, -0.25, 0.0, -0.25, 0.0, 0.0, 0.0]
+}
+
+test "each one-byte corruption of a small RIFF input parses safely or reports an error" {
+    let bytes = impulse_wav()
+    let accepted = 0u64
+    for i in 0..bytes.len() {
+        let old = bytes[i]
+        for value in 0..256 {
+            bytes[i] = value.to_u8()
+            if (try Wav.parse(bytes)) is .Ok(wav) {
+                accepted += 1
+                assert wav.frames() > 0 && wav.format().channels > 0
+                assert wav.frames() * wav.format().channels <= bytes.len()
+                let dst: [f32; 1] = [0.0]
+                if wav.format().channels == 1 { assert wav.read_into(0, mut dst)? == 1 }
+            }
+        }
+        bytes[i] = old
+    }
+    // At least the original byte at each position must work. Corrupt signatures must fail.
+    assert accepted >= bytes.len() && accepted < 256 * bytes.len()
+}

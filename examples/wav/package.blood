@@ -1,0 +1,7 @@
+Package {
+    name: "wav-example"
+    src: "."
+    entry: "wav_example.main"
+    deps: [Dep { name: "baudio" }, Dep { name: "baudio.device" }]
+    caps: [.Stdio]
+}

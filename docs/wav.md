@@ -3,6 +3,10 @@
 Use `decode_wav` to make a mixer clip and `encode_wav` to write a new byte vector. Both allocate.
 They keep the sample rate, channel count and interleaving. They discard metadata.
 
+Run `blood run wav_example.main` for an [end-to-end example](../examples/wav/main.blood).
+It packages a mono impulse as 24-bit WAV, loads it under a memory limit, creates a delayed stereo
+mix, and pulls more frames than the queue holds to demonstrate silent padding.
+
 ```blood
 let clip = baudio.decode_wav(bytes)?
 let packed = baudio.encode_wav(clip, .S24)?
@@ -71,4 +75,5 @@ are outside this subset.
 
 WAV operations fail with `baudio.WavError`. The reader rejects inconsistent lengths before allocating
 sample storage. Whole decoding needs four bytes per verified sample, so a valid U8 file can expand
-to four times its payload size. Use the borrowed view to bound memory independently of clip length.
+to four times its payload size. Use `wav.decode(max_bytes)` to cap the decoded float buffer and
+get `TooLarge` before allocation. Use `read_into` for constant sample storage across arbitrary lengths.

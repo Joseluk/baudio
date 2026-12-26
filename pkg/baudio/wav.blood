@@ -131,14 +131,20 @@ pub fn Wav.read_into(wav: Wav, first: u64, mut output: [f32]) -> u64 fails { Wav
     frames
 }
 
-/// Allocate interleaved floats only after the complete RIFF and frame sizes agree.
-pub fn decode_wav(bytes: [u8]) -> Clip fails { WavError } {
-    let wav = Wav.parse(bytes)?
+/// Decode a checked view into a clip, respecting the caller's sample-memory budget in bytes.
+pub fn Wav.decode(wav: Wav, max_bytes: u64) -> Clip fails { WavError } {
+    if wav.frames() > max_bytes / 4 / wav.format.channels { fail .TooLarge }
     let samples = Vec.filled(wav.frames() * wav.format.channels, 0.0f32)
     let dst = samples.view_of_mut()
     let _ = wav.read_into(0, mut dst)?
     let .Ok(clip) = try Clip.new(wav.format, move samples) else { fail .InvalidSample }
     move clip
+}
+
+/// Allocate interleaved floats only after the complete RIFF and frame sizes agree.
+pub fn decode_wav(bytes: [u8]) -> Clip fails { WavError } {
+    let wav = Wav.parse(bytes)?
+    wav.decode(std.u64.MAX)?
 }
 
 /// Write a single RIFF/WAVE. More than two channels use an unspecified extensible layout.

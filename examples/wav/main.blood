@@ -1,0 +1,21 @@
+/// A full in-memory trip through signed PCM, RIFF and a short host callback.
+namespace wav_example
+
+pub fn main() needs { std.sys.Stdio }
+    fails { baudio.Error, baudio.WavError, baudio.device.Error, std.sys.IoError } {
+    let source = baudio.Clip.new(.{ channels: 1 }, [1.0, 0.0, -0.5])?
+    let bytes = baudio.encode_wav(source, .S24)?
+    let view = baudio.Wav.parse(bytes.view_of())?
+    let mixer = baudio.Mixer.new(.{}, 2)?
+    let id = mixer.add(view.decode(4096)?)?
+    let _ = mixer.play(id, .{ pan: -1.0 })?
+    let _ = mixer.play(id, .{ pan: 1.0, delay: 1 })?
+
+    let queue = baudio.device.Queue.new(mixer.format(), 4)?
+    let _ = queue.render(mut mixer, 4)?
+    let storage = Vec.filled(10, 0.0f32)
+    let block = storage.view_of_mut()
+    let count = queue.read(mut block)?
+    std.sys.Stdio.write_out("${view.frames()} source frames, $count mixed, ${queue.underrun_frames()} padded.\n")?
+    for i in 0..5 { std.sys.Stdio.write_out("${block[i * 2]} ${block[i * 2 + 1]}\n")? }
+}

@@ -9,7 +9,9 @@ by David Reid is used under the MIT No Attribution option. The float mixing, ste
 and linear ramp calculations in `pkg/baudio` adapt `ma_mix_pcm_frames_f32`, `ma_panner`,
 `ma_fader` and `ma_mix_f32_fast` from that revision of `miniaudio.h`.
 The models in `pkg/baudio/spatial` adapt the attenuation, speaker vectors, cone gain and
-Doppler calculations of `ma_spatializer`. The test program in
+Doppler calculations of `ma_spatializer`. The scaling and truncation rules in
+`pkg/baudio/encoding.blood` follow the scalar `ma_pcm_*_to_f32__reference` and
+`ma_pcm_f32_to_*__reference` functions with no dither. The test program in
 `tools/reference` calls the original implementation separately. The header is downloaded only for comparison.
 
 ```text
