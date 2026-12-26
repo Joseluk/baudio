@@ -71,6 +71,17 @@ deterministic arithmetic signals. The [reference driver](../tools/reference/mixe
 The original seven cases cover mono, stereo and four-channel streams, pan in both modes,
 gain, fades and accumulation. Each plays 53 frames in blocks of 1, 3, 7, 2, 17 and 23 frames.
 
+The spatial case checks two speaker gains and the Doppler ratio at nine placements. It uses
+`ma_spatializer_process_pcm_frames` with smoothing disabled. Two resampling cases exercise
+44,100 → 48,000 Hz and 48,000 → 32,000 Hz. The reference uses `ma_linear_resampler` with
+`lpfOrder = 0`. The Blood driver prepends one silent source frame to match the initial history
+of that interpolator. This isolates rate conversion and interpolation from anti-alias filtering.
+
+By default the reference uses miniaudio's portable scalar math (`MA_NO_SSE2`, `MA_NO_AVX2`,
+`MA_NO_NEON`). To check CPU-specific behavior, add `--native-reference`. On x86 the latter
+can exceed the same strict tolerance for spatial gains because `ma_rsqrtf` uses approximate
+`RSQRTSS` to normalize the listener basis. Blood uses a square root and division.
+
 The [comparator](../tools/compare.py) verifies the header's SHA-256 and parses the binary32 bits
 printed as unsigned integers. Wrong labels, counts, non-finite numbers, process failures or an
 absolute sample error over 10⁻⁶ fail the check. It reports the worst frame and channel starting

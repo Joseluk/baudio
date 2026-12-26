@@ -79,6 +79,15 @@ static void check(ma_result result)
     }
 }
 
+static void emit(const char *name, const float *samples, int count)
+{
+    for (int i = 0; i < count; ++i) {
+        uint32_t bits;
+        memcpy(&bits, &samples[i], sizeof bits);
+        printf("%s %" PRIu32 "\n", name, bits);
+    }
+}
+
 static void render(const Case *test)
 {
     assert(test->voice_count <= max_voices && test->channels <= max_channels);
@@ -113,13 +122,66 @@ static void render(const Case *test)
             check(ma_panner_process_pcm_frames(&panners[v], input, faded, frames));
             check(ma_mix_pcm_frames_f32(output, input, frames, test->channels, voice->volume));
         }
-        for (int i = 0; i < count; ++i) {
-            uint32_t bits;
-            memcpy(&bits, &output[i], sizeof bits);
-            printf("%s %" PRIu32 "\n", test->name, bits);
-        }
+        emit(test->name, output, count);
         offset += count;
     }
+}
+
+static void positions(void)
+{
+    ma_spatializer_listener listener;
+    ma_spatializer_listener_config lc = ma_spatializer_listener_config_init(2);
+    check(ma_spatializer_listener_init(&lc, NULL, &listener));
+    for (int i = 0; i < 9; ++i) {
+        ma_spatializer s;
+        ma_spatializer_config sc = ma_spatializer_config_init(1, 2);
+        sc.gainSmoothTimeInFrames = 0;
+        if (i == 5) { sc.attenuationModel = ma_attenuation_model_linear; sc.maxDistance = 7; }
+        if (i == 6) { sc.attenuationModel = ma_attenuation_model_exponential; sc.rolloff = 1.5f; }
+        check(ma_spatializer_init(&sc, NULL, &s));
+        if (i < 5) {
+            ma_spatializer_set_position(&s, (float)i - 2, 0, -1);
+        } else if (i < 7) {
+            ma_spatializer_set_position(&s, 2, 1, -3);
+            ma_spatializer_set_velocity(&s, -10, 0, 3);
+        } else if (i == 7) {
+            ma_spatializer_set_position(&s, 0, 0, -3);
+            ma_spatializer_set_direction(&s, 1, 0, 0);
+            ma_spatializer_set_cone(&s, 0.0f, 6.283185f, 0.25f);
+        } else {
+            ma_spatializer_listener_set_position(&listener, 5, 0, 2);
+            ma_spatializer_listener_set_direction(&listener, 1, 0, 0);
+            ma_spatializer_listener_set_velocity(&listener, 1, 0, -3);
+            ma_spatializer_set_position(&s, 6, 0, 0);
+        }
+        float impulse = 1, values[3];
+        check(ma_spatializer_process_pcm_frames(&s, &listener, values, &impulse, 1));
+        values[2] = s.dopplerPitch;
+        emit("space", values, 3);
+        ma_spatializer_uninit(&s, NULL);
+    }
+    ma_spatializer_listener_uninit(&listener, NULL);
+}
+
+static void resample(const char *name, ma_uint32 rate_in, ma_uint32 rate_out)
+{
+    ma_linear_resampler r;
+    ma_linear_resampler_config cfg = ma_linear_resampler_config_init(ma_format_f32, 2, rate_in, rate_out);
+    cfg.lpfOrder = 0;  /* Isolate the linear interpolation and its clock. */
+    check(ma_linear_resampler_init(&cfg, NULL, &r));
+    float input[200];
+    for (int i = 0; i < 200; ++i) input[i] = sample(8, i);
+    ma_uint64 offset = 0;
+    for (size_t b = 0; b < sizeof blocks / sizeof blocks[0]; ++b) {
+        float output[max_block * 2];
+        ma_uint64 available = 100 - offset;
+        ma_uint64 count = blocks[b];
+        check(ma_linear_resampler_process_pcm_frames(&r, input + 2 * offset, &available, output, &count));
+        if (count != (ma_uint64)blocks[b]) exit(EXIT_FAILURE);
+        offset += available;
+        emit(name, output, (int)count * 2);
+    }
+    ma_linear_resampler_uninit(&r, NULL);
 }
 
 int main(void)
@@ -127,5 +189,8 @@ int main(void)
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
         render(&cases[i]);
     }
+    positions();
+    resample("upsample", 44100, 48000);
+    resample("downsample", 48000, 32000);
     return fflush(stdout) == 0 && !ferror(stdout) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

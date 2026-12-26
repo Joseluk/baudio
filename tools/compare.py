@@ -27,10 +27,13 @@ CASES = [
     ("quad", 53, 4),
     ("mix", 53, 2),
     ("impulse", 53, 2),
+    ("space", 9, 3),  # left, right, Doppler ratio
+    ("upsample", 53, 2),
+    ("downsample", 53, 2),
 ]
 
 
-def build_reference(directory, header, clang):
+def build_reference(directory, header, clang, native):
     if header is None:
         with urllib.request.urlopen(URL, timeout=30) as response:
             data = response.read()
@@ -44,6 +47,9 @@ def build_reference(directory, header, clang):
     source = TOOLS / "reference" / "mixer.c"
     exe = directory / ("mixer.exe" if os.name == "nt" else "mixer")
     command = [clang, "-std=gnu11", "-I", directory, source, "-o", exe]
+    if not native:
+        # ma_rsqrtf otherwise uses approximate RSQRTSS on x86, even for unit vectors.
+        command.extend(["-DMA_NO_SSE2", "-DMA_NO_AVX2", "-DMA_NO_NEON"])
     if os.name != "nt":
         command.append("-lm")
     env = dict(os.environ, TMP=str(directory), TEMP=str(directory), TMPDIR=str(directory))
@@ -103,6 +109,8 @@ def main():
     parser.add_argument("--candidate", required=True, type=Path, help="native executable or WASI .wasm (Node 22+)")
     parser.add_argument("--header", type=Path, help="use a local copy of the pinned miniaudio.h")
     parser.add_argument("--clang", default="clang", help="path to Clang (default: clang on PATH)")
+    parser.add_argument("--native-reference", action="store_true",
+                        help="allow miniaudio's CPU-specific approximations, keeping the strict tolerance")
     args = parser.parse_args()
     clang = shutil.which(args.clang)
     if not clang:
@@ -110,7 +118,7 @@ def main():
     target = TOOLS.parent / "target"
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target, prefix="reference-") as directory:
-        exe = build_reference(Path(directory), args.header, Path(clang).resolve())
+        exe = build_reference(Path(directory), args.header, Path(clang).resolve(), args.native_reference)
         reference = run(exe, "miniaudio")
     candidate = run(args.candidate.resolve(), "candidate")
     return compare(reference, candidate)
