@@ -27,6 +27,11 @@ pub fn Decoder.info(d: Decoder) -> Info { d.info }
 /// Position in PCM frames, excluding decoded samples still waiting in the current block.
 pub fn Decoder.position(d: Decoder) -> u64 { d.total - d.block + d.used }
 
+/// True after the last verified block has drained, including when STREAMINFO had no duration.
+pub fn Decoder.is_finished(d: Decoder) -> bool {
+    d.number != 0 && d.at == d.bytes.len() && d.used == d.block
+}
+
 pub fn Decoder.reset(mut d: Decoder) {
     d.at = d.info.first
     d.number = 0
@@ -55,6 +60,10 @@ priv fn next_block(mut d: Decoder) -> bool fails { Error } {
         return false
     }
 
+    // Unpacking reuses the current scratch. A failed seek must never make that overwritten
+    // block readable at its former position. Seeking back will re-verify the old block.
+    d.block = 0
+    d.used = 0
     let result = unpack(d.bytes, d.at, d.info, mut d.samples)?
     let h = result.0
     let end = result.1

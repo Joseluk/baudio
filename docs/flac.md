@@ -43,10 +43,12 @@ thread and pass ready PCM to the mixer or [output queue](devices.md). One call c
 a whole FLAC frame even when the destination is small. A read returns the actual number of PCM
 frames and leaves the unused tail intact. An empty destination consumes nothing.
 
-`position()` counts PCM frames consumed. `seek(frame)` reuses the current block or scans frames
+`position()` counts PCM frames consumed. `is_finished()` recognizes the end of the last verified
+block even if STREAMINFO omitted its frame count. `seek(frame)` reuses the current block or scans frames
 from the current position or start. It uses no seek table. Seeking beyond a known length fails
 without moving. Beyond an unknown length it stops at EOF and returns `InvalidFrame`.
-`reset()` rewinds without reallocating.
+`reset()` rewinds without reallocating. If a seek encounters a bad compressed block,
+the cursor stops at the last verified boundary. A backward seek can re-read earlier valid frames.
 
 Both paths verify frame numbering, format consistency, header CRC-8, padded frame CRC-16 and
 sample ranges. After a read error discard the destination for that call. Earlier frames in that

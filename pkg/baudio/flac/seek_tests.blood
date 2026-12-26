@@ -1,0 +1,17 @@
+namespace baudio.flac
+
+test "a failed forward seek never exposes unchecked samples under the old cursor" {
+    let bytes = metadata(32, 1, 8)
+    append_frame(mut bytes, false, 0, 16, 0, [0, 64])
+    append_frame(mut bytes, false, 1, 16, 0, [0, 192])
+    bytes[bytes.len() - 1] ^= 1 // Bad CRC on the second block only.
+    let reader = Decoder.open(bytes)?
+    let dst: [f32; 1] = [0.0]
+    assert reader.read_into(mut dst)? == 1 && dst[0] == 0.5
+    assert (try reader.seek(17)) is .Err(.Checksum)
+    assert (try reader.read_into(mut dst)) is .Err(.Checksum)
+    assert reader.position() == 16 && !reader.is_finished()
+    reader.seek(1)?
+    assert reader.read_into(mut dst)? == 1 && dst[0] == 0.5
+    assert reader.position() == 2 && !reader.is_finished()
+}

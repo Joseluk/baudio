@@ -115,7 +115,8 @@ pub fn Decoder.read_into(mut d: Decoder, mut output: [f32]) -> u64 fails { Error
     }
     d.failed = false
     d.position += count
-    d.finished = count < output.len() / channels || d.frames == .Some(d.position)
+    d.finished = count < output.len() / channels || d.frames == .Some(d.position) ||
+        (d.kind is .Flac && d.flac[0].is_finished())
     count
 }
 

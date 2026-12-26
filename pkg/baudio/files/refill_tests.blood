@@ -1,0 +1,28 @@
+namespace baudio.files
+
+test "an exact fill at unknown FLAC length holds the last sample for interpolation" {
+    // Mono 24 kHz, 8 bits, unknown sample count. One final block of two +0.5 samples.
+    let data = Vec.filled(42, 0u8)
+    data.put_u32_be(0, 0x664c6143)
+    data[4] = 128
+    data[7] = 34
+    data.put_u16_be(8, 16)
+    data.put_u16_be(10, 16)
+    data.put_u64_be(18, (24000u64 << 44) | (7u64 << 36))
+    for byte in [0xffu8, 0xf8, 0x60, 0, 0, 1, 0xed, 0, 64, 0x5e, 0xf9] { data.push(byte) }
+
+    let reader = Decoder.open(data)?
+    assert reader.frames() == .None
+    let mixer = baudio.Mixer.new(.{ channels: 1 }, 1)?
+    let stream = mixer.add_stream(reader.format(), 2)?
+    let staging: [f32; 2] = [0.0, 0.0]
+    assert reader.refill(mut mixer, stream, mut staging)? == 2
+    assert reader.is_finished() && reader.position() == 2
+    assert mixer.stream_info(stream)?.ended
+    let voice = mixer.play_stream(stream, .{})?
+    let out: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    mixer.render(mut out)?
+    assert out[0] == 0.5 && out[1] == 0.5 && out[2] == 0.5
+    assert out[3] == 0.5
+    assert mixer.stream_info(stream)?.underrun_frames == 0 && !mixer.is_active(voice)
+}
