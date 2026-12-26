@@ -5,8 +5,8 @@ Package {
     deps: [
         Dep { name: "baudio" }
         Dep { name: "baudio.device" }
+        // For a Git dependency also add allow_callbacks: ["baudio_pulse_drained"].
         Dep { name: "baudio.device.pulse", allow_ffi: true }
     ]
     caps: [.Env, .Clock]
-    ffi: Ffi {}
 }

@@ -26,8 +26,6 @@ Package {
             "pa_operation_cancel"
             "pa_operation_unref"
             "baudio_pulse_drained"
-            "calloc"
-            "free"
             "pa_stream_disconnect"
             "pa_stream_unref"
         ]

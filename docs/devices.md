@@ -36,6 +36,9 @@ default shared render endpoint in float32 mono or stereo, 8 to 384 kHz, with sys
 conversion enabled. An endpoint can reject a requested format. There is no capture, exclusive
 access or device selection.
 
+Use the [local workspace integration](../README.md#local-device-integration) for this adapter.
+Blood 0.0.23 restricts the raw memory access needed by COM to reviewed local packages.
+
 Run `blood run --release wasapi_probe.main` on Windows to explicitly open a device, submit
 4,096 frames of silence, wait for the queue to drain and close. The [probe](../examples/wasapi-probe)
 shows the package grants, `std.Unsafe` and `Api` wiring, and linear resource cleanup.

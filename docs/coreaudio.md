@@ -9,8 +9,14 @@ have no Apple dependencies.
 ## Use the output
 
 The [silent probe](../examples/coreaudio-probe) shows the package grants and complete
-setup. Add the adapter with `allow_ffi: true`, declare `ffi: Ffi {}` in the application
-and provide `std.Unsafe` and `baudio.device.coreaudio.Api` at the root.
+setup. Declare `ffi: Ffi {}` in the application and provide `std.Unsafe` and
+`baudio.device.coreaudio.Api` at the root. Keep the reviewed adapter in the
+[local workspace](../README.md#local-device-integration). Blood 0.0.23 only allows
+raw memory access from local packages. For this local dependency use
+
+```blood
+Dep { name: "baudio.device.coreaudio", allow_ffi: true }
+```
 
 ```blood
 let format = baudio.Format {}

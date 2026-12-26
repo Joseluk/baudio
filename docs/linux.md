@@ -8,11 +8,17 @@ and [mixer](mixer.md) have no native dependencies.
 | [`baudio.device.alsa`](../pkg/baudio/device/alsa) | `baudio.device.alsa.Pcm` | `asound` | `libasound2-dev` |
 | [`baudio.device.pulse`](../pkg/baudio/device/pulse) | `baudio.device.pulse.Pulse` | `pulse` | `libpulse-dev` |
 
-Declare dependencies on `baudio`, `baudio.device` and the selected adapter with
-`Dep { name: "baudio.device.alsa", allow_ffi: true }` or the equivalent for PulseAudio.
-Both use the little-endian 64-bit Linux ABI. If you also use PulseAudio draining, declare
-`ffi: Ffi {}` in the host and enclose its `provide` block in `provide { std.Unsafe }`
-as in the [silent example](../examples/linux-output/main.blood).
+Declare dependencies on `baudio`, `baudio.device` and the selected adapter. Use
+`Dep { name: "baudio.device.alsa", allow_ffi: true }` for ALSA. PulseAudio also
+requires explicit approval of its completion callback when installed from Git.
+Keep the `source` field for the remote package alongside these grants.
+
+```blood
+Dep { name: "baudio.device.pulse", allow_ffi: true, allow_callbacks: ["baudio_pulse_drained"] }
+```
+
+Both use the little-endian 64-bit Linux ABI. Omit `allow_callbacks` for a local
+workspace member, as in the [silent example](../examples/linux-output/main.blood).
 Windows and macOS builds exclude the native imports and return `UnsupportedTarget` on open.
 
 ## Feed a queue
@@ -67,8 +73,8 @@ Open a new output to start another stream. Keep a single endpoint open for conti
 
 ALSA retries a nonblocking `snd_pcm_drain` after backpressure or interruption. PulseAudio
 submits one `pa_stream_drain` request and polls the main loop, checking the callback's success
-flag as well as the operation state. It keeps a stable reply address until acknowledgement or
-explicit operation cancellation. Only the PulseAudio drain path needs `std.Unsafe` for this reply.
+flag as well as the operation state. A thread-bound opaque token identifies the reply until
+acknowledgement or explicit operation cancellation. A stale token cannot address a new reply.
 
 ## Backend behavior
 

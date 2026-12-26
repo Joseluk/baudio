@@ -29,22 +29,27 @@ priv struct Stream { priv raw: u64 }
 @repr(transparent) @derive(Copy)
 priv struct Operation { priv raw: u64 }
 
-@repr(C) @derive(Copy)
+@derive(Copy)
 priv struct Reply { priv success: i32 = 0 }
 
 @derive(Copy)
 priv enum Tail {
     Empty
     Playing
-    Waiting { operation: Operation, address: u64 }
+    Waiting { operation: Operation, token: u64 }
     Done
     Failed(i32)
 }
 
-// The main loop dispatches this callback on its owner thread. The reply address stays
-// stable until completion or pa_operation_cancel has disabled further callbacks.
-@c_fn("baudio_pulse_drained", signal_safe: true)
-priv fn drained(_stream: u64, success: i32, mut reply: Reply) { reply.success = success }
+// This is an administrative main-loop callback on the owner thread. PulseAudio echoes
+// the opaque token unchanged. No pointer to a Blood value crosses the call.
+@c_fn("baudio_pulse_drained")
+priv fn drained(_stream: u64, success: i32, token: u64) {
+    let _ = std.hot.try_with_box_mut<Reply, bool>(token) { mut reply =>
+        reply.success = success
+        true
+    }
+}
 
 pub extern service Pulse {
     @target(os: "linux")
@@ -84,10 +89,8 @@ pub extern service Pulse {
     priv fn write(stream: Stream, @ptr samples: [f32], bytes: u64, release: Option<std.ffi.Ptr<u8>>,
         offset: i64, seek: i32) -> i32 = "pa_stream_write"
     @c_symbol("baudio_pulse_drained") priv fn callback() -> std.ffi.CFn<u64>
-    priv fn allocate(count: u64, size: u64) -> u64 = "calloc"
-    priv fn deallocate(address: u64) = "free"
     @target(os: "linux")
-    priv fn drain(stream: Stream, callback: u64, address: u64) -> Operation = "pa_stream_drain"
+    priv fn drain(stream: Stream, callback: u64, token: u64) -> Operation = "pa_stream_drain"
     @target(os: "linux")
     priv fn state(operation: Operation) -> i32 = "pa_operation_get_state"
     @target(os: "linux")
@@ -198,30 +201,29 @@ priv fn frame_limit(format: baudio.Format, limit: u64, bytes: u64) -> Option<u64
 
 /// Begin an asynchronous drain once the host queue is empty. Drive it to completion by
 /// calling again on later ticks. A completed drain is terminal for this output.
-pub fn Output.drain(mut out: Output) -> bool needs { Pulse, std.Unsafe } fails { Error } {
+pub fn Output.drain(mut out: Output) -> bool needs { Pulse } fails { Error } {
     if !std.os.linux() { fail .UnsupportedTarget }
     if out.tail is .Done | .Empty { out.tail = .Done; return true }
     if out.tail is .Failed(code) { fail .Drain(code) }
     if out.tail is .Playing {
         let .Some(stream) = out.stream else { fail .Mainloop }
-        let address = Pulse.allocate(1, std.mem.size_of<Reply>())
-        if address == 0 { fail .Mainloop }
-        let operation = Pulse.drain(stream, Pulse.callback().raw(), address)
+        let .Ok(token) = std.hot.try_box_new(Reply {}) else { fail .Mainloop }
+        let operation = Pulse.drain(stream, Pulse.callback().raw(), token)
         if operation.raw == 0 {
-            Pulse.deallocate(address)
+            let _ = std.hot.try_box_drop<Reply>(token)
             fail .Drain(Pulse.error(out.context))
         }
-        out.tail = .Waiting { operation, address }
+        out.tail = .Waiting { operation, token }
         return false
     }
     if Pulse.iterate(out.events, 0, .None) < 0 { fail .Mainloop }
-    let .Waiting { operation, address } = out.tail else { fail .Mainloop }
+    let .Waiting { operation, token } = out.tail else { fail .Mainloop }
     let state = Pulse.state(operation)
     if state == 0 { return false }
-    let success = state == 1 && std.ffi.Ptr.from_raw<Reply>(address).read().success != 0
+    let reply = std.hot.try_box_into_inner<Reply>(token)
     Pulse.release_operation(operation)
-    Pulse.deallocate(address)
-    if !success {
+    let success = if reply is .Some(ack) { ack.success != 0 } else { false }
+    if state != 1 || !success {
         let code = Pulse.error(out.context)
         out.tail = .Failed(code)
         fail .Drain(code)
@@ -234,10 +236,10 @@ pub fn Output.drain(mut out: Output) -> bool needs { Pulse, std.Unsafe } fails {
 pub fn Output.close(move out: Output) needs { Pulse } {
     let Output { stream, context, events, tail, .. } = move out
     if std.os.linux() {
-        if tail is .Waiting { operation, address } {
+        if tail is .Waiting { operation, token } {
             Pulse.cancel(operation)
             Pulse.release_operation(operation)
-            Pulse.deallocate(address)
+            let _ = std.hot.try_box_drop<Reply>(token)
         }
         if stream is .Some(s) {
             let _ = Pulse.stop(s)

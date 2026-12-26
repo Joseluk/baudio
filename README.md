@@ -56,6 +56,30 @@ In this repository's workspace the equivalent is `Dep { name: "baudio" }`.
 The mixer, WAV reader and resampler need no system audio libraries. Add other packages only
 when using their features. The [examples](examples) show the dependency and capability grants.
 
+### Local device integration
+
+Blood 0.0.23 reserves `std.Unsafe` for local FFI packages. The [WASAPI](docs/devices.md)
+and [Core Audio](docs/coreaudio.md) adapters need it for native buffers. To use one, review
+a pinned copy of this repository, keep its license and notices, and include the relevant
+packages as local members. For example, with the copy at `vendor/baudio`, a Windows host can use
+
+```blood
+Workspace {
+    members: [
+        "app"
+        "vendor/baudio/pkg/baudio"
+        "vendor/baudio/pkg/baudio/device"
+        "vendor/baudio/pkg/baudio/device/wasapi"
+    ]
+}
+```
+
+In the app, use the local dependencies and host grants in the
+[WASAPI probe](examples/wasapi-probe/package.blood). For macOS replace the last member with
+`vendor/baudio/pkg/baudio/device/coreaudio` and follow the
+[Core Audio probe](examples/coreaudio-probe/package.blood). The mixer and decoders do not
+need this access. [Linux playback](docs/linux.md) has its own grants.
+
 ## Status
 
 Experimental. The public API can change.

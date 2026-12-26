@@ -8,18 +8,16 @@ pub fn main() needs { std.sys.Env, std.sys.Clock }
     fails { Error, std.Malformed, baudio.Error, baudio.device.Error, baudio.device.pulse.Error } {
     let .Some(path) = std.sys.Env.arg(0) else { fail .MissingSocket }
     if !path.starts_with("/") { fail .MissingSocket }
-    provide { std.Unsafe } {
-        provide { baudio.device.pulse.Pulse, std.mem.Arena } {
-            let server = std.ffi.CStr.from_str("unix:$path")?
-            play(server, .{ channels: 1 }, false)?
-            play(server, .{}, false)?
-            play(server, .{}, true)?
-        }
+    provide { baudio.device.pulse.Pulse, std.mem.Arena } {
+        let server = std.ffi.CStr.from_str("unix:$path")?
+        play(server, .{ channels: 1 }, false)?
+        play(server, .{}, false)?
+        play(server, .{}, true)?
     }
 }
 
 priv fn play(server: std.ffi.CStr, format: baudio.Format, cancel: bool)
-    needs { std.sys.Clock, std.Unsafe, baudio.device.pulse.Pulse }
+    needs { std.sys.Clock, baudio.device.pulse.Pulse }
     fails { Error, baudio.Error, baudio.device.Error, baudio.device.pulse.Error } {
     let out = baudio.device.pulse.Output.open(format, .Some(server))?
     defer out.close()
