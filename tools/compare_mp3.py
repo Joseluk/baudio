@@ -69,6 +69,35 @@ def run(command, data=b""):
     return result.stdout
 
 
+def intensity(block, midside, position):
+    """Build MPEG-1 stereo spectral impulses in modes libmp3lame rarely selects."""
+    frame = bytearray(417)
+    frame[:4] = bytes([255, 251, 144, 0x70 if midside else 0x50])
+
+    def put(at, width, value):
+        for i in range(width):
+            if value & (1 << (width - 1 - i)):
+                frame[(at + i) // 8] |= 128 >> ((at + i) % 8)
+
+    mixed = block == "mixed"
+    # First granule. Book 1 opens at line 36 for mixed blocks.
+    for channel in range(2):
+        at = 52 + channel * 59
+        if channel == 0:
+            put(at, 12, 3)
+            put(at + 12, 9, 19 if mixed else 1)
+            put(at + 21, 8, 202)
+            put(at + {"long": 34, "short": 37, "mixed": 42}[block], 5, 1)
+        else:
+            put(at, 12, {"long": 33, "short": 54, "mixed": 51}[block])
+            put(at + 29, 4, 4)  # slen1=3, slen2=0
+        if block != "long":
+            put(at + 33, 4, 13 if mixed else 12)
+    put(288, 3, 2)  # (+1, 0)
+    put(291 + (24 if mixed else 0), 3, position)
+    return frame + 2 * (frame[:4] + bytearray(413))
+
+
 def inspect(data, case):
     """Report what libmp3lame actually encoded, independent of the requested flags."""
     features = set()
@@ -97,6 +126,8 @@ def inspect(data, case):
             features.add("padding")
         if mode & 0xE0 == 0x60:
             features.add("mid-side")
+        if mode & 0xD0 == 0x50:
+            features.add("intensity")
         if mode >> 6 == 0:
             features.add("stereo")
         bits = "".join(f"{n:08b}" for n in data[start:start + side_bytes])
@@ -107,6 +138,8 @@ def inspect(data, case):
             switch = pos + (33 if mpeg1 else 38)
             kind = int(bits[switch + 1:switch + 3], 2) if bits[switch] == "1" else 0
             features.add(("long", "start", "short", "stop")[kind])
+            if kind == 2 and bits[switch + 3] == "1":
+                features.add("mixed")
             pos += 59 if mpeg1 else 63
     if len(bitrates) > 1:
         features.add("vbr")
@@ -123,6 +156,10 @@ def compare(case, candidate, ffmpeg, path):
         "-reservoir", str(int(case.reservoir)), "-write_xing", str(int(case.xing)),
         "-y", str(path),
     ], synthetic(case, frames))
+    return check_pcm(case, candidate, common, path)
+
+
+def check_pcm(case, candidate, common, path):
     reference = run(common + ["-c:a", "mp3float", "-i", str(path), "-f", "f32le", "pipe:1"])
     data = path.read_bytes()
     features = inspect(data, case)
@@ -132,8 +169,8 @@ def compare(case, candidate, ffmpeg, path):
         raise ValueError(f"wrong format {rate} Hz, {channels} channels")
     if len(reference) != len(result) - 32 or len(reference) != count * channels * 4:
         raise ValueError(f"size mismatch: {len(reference)} vs {len(result) - 32} bytes, {count} frames")
-    if case.xing and count != frames:
-        raise ValueError(f"gapless length {count}, expected {frames}")
+    if case.xing and count != case.frames:
+        raise ValueError(f"gapless length {count}, expected {case.frames}")
     if not case.xing and (delay or padding):
         raise ValueError("unexpected trimming")
     expected = struct.unpack(f"<{count * channels}f", reference)
@@ -165,7 +202,18 @@ def main():
             except (ValueError, struct.error) as error:
                 print(f"{case.name}: {error}")
                 failed.append(case.name)
-    required = {"start", "long", "short", "stop", "mid-side", "stereo", "reservoir", "padding", "vbr"}
+        for block, ms, pos in [("long", False, 1), ("short", True, 3), ("mixed", True, 4), ("long", True, 7)]:
+            case = Case(f"is-{block}-{pos}", 44100, 2, "impulse", "128k", xing=False)
+            path = Path(tmp) / "joint.mp3"
+            path.write_bytes(intensity(block, ms, pos))
+            try:
+                common = [args.ffmpeg, "-nostdin", "-v", "error", "-threads", "1"]
+                features.update(check_pcm(case, candidate, common, path))
+            except (ValueError, struct.error) as error:
+                print(f"{case.name}: {error}")
+                failed.append(case.name)
+    required = {"start", "long", "short", "mixed", "stop", "mid-side", "intensity",
+                "stereo", "reservoir", "padding", "vbr"}
     print("Observed", ", ".join(sorted(features)))
     if required - features:
         failed.append(f"missing coverage {sorted(required - features)}")

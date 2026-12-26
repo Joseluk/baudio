@@ -50,9 +50,9 @@ priv fn reconstruct(mut e: Engine, h: Header, frame: [u8], mut pcm: [f32]) fails
             let bins = e.bins.slice_mut(c * 576, c * 576 + 576)
             spectrum(h, g, scales, coded, mut bins)
         }
-        if h.midside {
+        if h.midside || h.intensity {
             let both = e.bins.view_of_mut()
-            midside(mut both)
+            joint(h, side.parts[n * 2], side.parts[n * 2 + 1], e.scales.view_of()[39..], mut both)?
         }
         for c in 0..channels {
             let bins = e.bins.slice_mut(c * 576, c * 576 + 576)

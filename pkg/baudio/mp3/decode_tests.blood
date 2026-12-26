@@ -94,6 +94,27 @@ test "trimming is sample exact across blocks and a clip budget counts only retur
     assert storage[1028] == 3.0 && storage[1029] == 3.0
 }
 
+test "intensity positions split the impulse and position seven falls back to mid-side" {
+    let frame = silent_frame()
+    frame[3] = 112
+    let data = frame.view_of_mut()
+    put(mut data, 52, 12, 3)
+    put(mut data, 64, 9, 1)
+    put(mut data, 73, 8, 202)
+    put(mut data, 86, 5, 1)
+    put(mut data, 111, 12, 33)
+    put(mut data, 140, 4, 4)
+    put(mut data, 288, 3, 2)
+    put(mut data, 291, 3, 1)
+    let split = decode(data, 9216)?
+    assert (split.samples()[1152] + 0.01042287).abs() < 0.000002
+    assert (split.samples()[1153] + 0.03889871).abs() < 0.000002
+    put(mut data, 291, 3, 7)
+    let mid = decode(data, 9216)?
+    assert (mid.samples()[1152] + 0.03487564).abs() < 0.000002
+    assert mid.samples()[1152] == mid.samples()[1153]
+}
+
 test "stereo budget and block alignment count both channels" {
     let frame = silent_frame()
     frame[3] = 96

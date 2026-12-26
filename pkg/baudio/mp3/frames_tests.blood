@@ -41,6 +41,15 @@ test "invalid, unsupported and truncated headers fail before any sample allocati
     assert (try probe([73, 68, 51, 4, 0, 0, 127, 127, 127, 127])) is .Err(.Truncated)
 }
 
+test "unsupported emphasis and low-rate intensity stereo have distinct errors" {
+    let frame = silent_frame()
+    frame[3] = 193
+    assert (try probe(frame)) is .Err(.UnsupportedEmphasis)
+    frame[1] = 243
+    frame[3] = 80
+    assert (try probe(frame)) is .Err(.UnsupportedStereo)
+}
+
 test "changes to the channel count are rejected" {
     let frame = silent_frame()
     let bytes = std.bytes.Bytes.new()

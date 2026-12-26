@@ -72,12 +72,63 @@ priv fn spectrum(h: Header, g: Granule, scales: [u64], coded: [f64], mut dst: [f
     }
 }
 
-priv fn midside(mut samples: [f64]) {
-    let k = 0.7071067811865476f64
-    for i in 0..576 {
-        let mid = samples[i]
-        let side = samples[576 + i]
-        samples[i] = (mid + side) * k
-        samples[576 + i] = (mid - side) * k
+// MPEG-1 intensity positions in dr_mp3's g_pan. Position 7 disables
+// intensity for one band, which can still use mid/side coding.
+priv const PAN: [f64; 7] = [0.0, 0.2113248654051871, 0.3660254037844386, 0.5, 0.6339745962155614, 0.7886751345948129, 1.0]
+
+priv fn stereo_band(mut bins: [f64], start: u64, width: u64, stride: u64,
+                    position: u64, midside: bool, above: bool) -> bool {
+    let active = above
+    if active {
+        for j in 0..width {
+            if bins[576 + start + j * stride] != 0.0 { active = false }
+        }
+    }
+    for j in 0..width {
+        let i = start + j * stride
+        let left = bins[i]
+        let right = bins[576 + i]
+        if active && position < 7 {
+            bins[i] = left * PAN[position]
+            bins[576 + i] = left * PAN[6 - position]
+        } else if midside {
+            bins[i] = (left + right) * 0.7071067811865476
+            bins[576 + i] = (left - right) * 0.7071067811865476
+        }
+    }
+    active
+}
+
+// Walk down from the top of each window until the first coded right
+// band. The last band inherits the preceding band's intensity position.
+priv fn joint(h: Header, left: Granule, right: Granule, scales: [u64], mut bins: [f64]) fails { Error } {
+    if !h.intensity {
+        let _ = stereo_band(mut bins, 0, 576, 1, 7, h.midside, false)
+        return
+    }
+    if left.block != right.block || left.mixed != right.mixed { fail .InvalidSideInfo }
+    let at = 576u64
+    let above = true
+    let count = 22u64
+    if right.block == 2 {
+        count = if right.mixed { 8 } else { 0 }
+        let first = if right.mixed { 3u64 } else { 0u64 }
+        let high: [bool; 3] = [true, true, true]
+        for offset in 0..13 - first {
+            let band = 12 - offset
+            let width = SHORT_BANDS[h.rate_index * 13 + band].to_u64()
+            let index = count + (std.num.min(band, 11) - first) * 3
+            at -= 3 * width
+            for w in 0..3 {
+                high[w] = stereo_band(mut bins, at + w, width, 3, scales[index + w], h.midside, high[w])
+            }
+        }
+        above = high[0] && high[1] && high[2]
+    }
+    for offset in 0..count {
+        let band = count - 1 - offset
+        let width = LONG_BANDS[h.rate_index * 22 + band].to_u64()
+        at -= width
+        above = stereo_band(mut bins, at, width, 1, scales[std.num.min(band, 20)], h.midside, above)
     }
 }

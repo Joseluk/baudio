@@ -10,7 +10,8 @@ at revision `877ea4a7c2601c7b0f2a44e83dfac42e6470fea6`, under the MIT No Attribu
   `ma_dr_mp3_L3_huffman`. It expands the paired coefficients of `ma_dr_mp3d_synth` and
   `ma_dr_mp3d_synth_pair` into a 512-entry synthesis window. The result is
   `pkg/baudio/mp3/tables.blood`. Decoding does not require the generator.
-- The layer, rate, scale, bit reservoir, alias reduction, mid/side and delay calculations follow
+- The layer, rate, scale, bit reservoir, alias reduction, mid/side, MPEG-1 intensity stereo
+  (including the pan ratios) and delay calculations follow
   the corresponding dr_mp3 routines. The Blood implementation uses bounded slices and direct
   cosine sums for the transforms. See [the decoder guide](mp3.md) for formulas.
 - To regenerate, run `python tools/mp3/tables.py path/to/miniaudio.h` at the repository root.
