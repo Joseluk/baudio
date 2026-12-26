@@ -62,6 +62,8 @@ jobs:
           python3 tools/test_bridge.py target/baudio.so
           blood build baudio.bridge --target wasm32-unknown-unknown --emit cdylib --release -o target/baudio.wasm
           node tools/test_web.mjs target/baudio.wasm
+      - name: Cross-compile the ARM64 host bridge for Android
+        run: blood build baudio.bridge --target android-arm64 --release --emit cdylib --emit-header target/baudio-android.h -o target/libbaudio.so
 
   windows:
     name: test on Windows
@@ -100,3 +102,5 @@ jobs:
         run: |
           mkdir -p target
           blood build coreaudio_probe.main --release -o target/coreaudio-probe
+      - name: Cross-compile the ARM64 host bridge for iOS
+        run: blood build baudio.bridge --target ios-arm64 --release --emit staticlib --emit-header target/baudio-ios.h -o target/libbaudio.a

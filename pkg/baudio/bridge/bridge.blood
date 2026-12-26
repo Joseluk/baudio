@@ -1,4 +1,4 @@
-/// Each opaque handle belongs to the creating thread or the owning WebAssembly instance.
+/// Handles default to one thread. Hosts that hand playback to another thread may opt in to sharing.
 /// Clip IDs are one-based. Voice slots are host-selected, zero-based and reusable after stop.
 namespace baudio.bridge
 
@@ -12,10 +12,22 @@ priv fn flag(ok: bool) -> u32 { if ok { 1 } else { 0 } }
 
 @export("baudio_open")
 pub fn open(channels: u32, rate: u32, capacity: u32) -> u64 {
+    session_handle(channels, rate, capacity, false)
+}
+
+/// Permit sequential transfers between registered native threads. A concurrent access
+/// fails immediately if the session is busy. Hosts still own command scheduling.
+@export("baudio_open_shared")
+pub fn open_shared(channels: u32, rate: u32, capacity: u32) -> u64 {
+    session_handle(channels, rate, capacity, true)
+}
+
+priv fn session_handle(channels: u32, rate: u32, capacity: u32, shared: bool) -> u64 {
     let format = baudio.Format { channels: channels.to_u64(), sample_rate: rate }
     let .Ok(mixer) = try baudio.Mixer.new(format, capacity.to_u64()) else { return 0 }
     let session = Session { mixer: move mixer, clips: [], voices: Vec.filled(capacity.to_u64(), .None) }
-    match std.hot.try_box_new(move session) {
+    let result = if shared { std.hot.try_box_new_shared(move session) } else { std.hot.try_box_new(move session) }
+    match move result {
         .Ok(handle) => handle,
         .Err(_) => 0
     }

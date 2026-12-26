@@ -17,6 +17,7 @@ def bindings(path):
         "blood_thread_leave": (None,),
         "blood_last_trap_code": (c.c_int32,),
         "baudio_open": (u64, u32, u32, u32),
+        "baudio_open_shared": (u64, u32, u32, u32),
         "baudio_add_f32": (u32, u64, u32, u32, c.POINTER(f32), size),
         "baudio_add_wav": (u32, u64, c.c_char_p, size, u32),
         "baudio_play": (u32, u64, u32, u32, f32, f32, f32, u32, u32),
@@ -50,6 +51,17 @@ def wrong_thread(lib, handle):
         block = (c.c_float * 2)(1, 1)
         assert lib.baudio_render(handle, block, 2) == 0 and list(block) == [0, 0]
         assert lib.baudio_close(handle) == 0
+        assert lib.blood_last_trap_code() == 0
+    finally:
+        lib.blood_thread_leave()
+
+
+def playback_thread(lib, handle):
+    assert lib.blood_thread_enter() == 0
+    try:
+        block = (c.c_float * 2)()
+        assert lib.baudio_render(handle, block, 2) == 1
+        assert list(block) == [0.25, 0.25]
         assert lib.blood_last_trap_code() == 0
     finally:
         lib.blood_thread_leave()
@@ -89,6 +101,15 @@ def exercise(lib):
         assert lib.baudio_close(handle) == 0
         assert lib.baudio_render(handle, output, len(output)) == 0
         assert not any(output)
+        handle = lib.baudio_open_shared(2, 48000, 1)
+        assert handle
+        assert lib.baudio_add_f32(handle, 1, 48000, (c.c_float * 2)(0.25, -0.5), 2) == 1
+        assert lib.baudio_play(handle, 0, 1, 1, 0, 1, 0, 0) == 1
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(playback_thread, lib, handle).result(timeout=10)
+        assert lib.baudio_render(handle, output, 2) == 1
+        assert list(output[:2]) == [-0.5, -0.5]
+        assert lib.baudio_close(handle) == 1
         assert lib.blood_last_trap_code() == 0
     finally:
         lib.blood_thread_leave()

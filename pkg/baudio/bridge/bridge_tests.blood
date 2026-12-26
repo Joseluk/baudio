@@ -36,3 +36,19 @@ test "rendering through a warm host handle has no heap allocations or buffer cop
     assert stop(handle, 2) == 1 && stop(handle, 2) == 0
     assert close(handle) == 1
 }
+
+test "a claimed shared session fails closed until its owner restores it" {
+    let handle = open_shared(1, 48000, 1)
+    assert handle != 0
+    let .Claimed(pair) = std.hot.try_box_lease(handle, std.hot.box_key<Session>()) else {
+        assert false
+        return
+    }
+    let (lease, session) = move pair
+    let sample: [f32; 1] = [9.0]
+    assert render(handle, mut sample) == 0 && sample[0] == 0.0
+    assert close(handle) == 0
+    std.hot.box_restore(move lease, move session)
+    assert render(handle, mut sample) == 1
+    assert close(handle) == 1
+}

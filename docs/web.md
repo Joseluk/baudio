@@ -1,8 +1,8 @@
 # Hosting the mixer
 
 The optional `baudio.bridge` package exports a small stateful API for native hosts and freestanding
-WebAssembly. It links the same mixer, with no platform or device imports. A handle belongs to the
-thread that opened it. Load all clips before rendering. The bridge owns copies until close.
+WebAssembly. It links the same mixer, with no platform or device imports. By default a handle belongs
+to the thread that opened it. Load clips before rendering. The bridge owns copies until close.
 
 ## Build and test
 
@@ -85,3 +85,8 @@ non-overlapping host storage for every pointer and length. A rejected render cle
 The remaining entry points report 1 for success or active, 0 for failure or inactive.
 Call `baudio_close` once per handle. The checked handle prevents stale session reuse. It does
 not validate the host's raw pointers. The typed Blood API offers richer diagnostics and more controls.
+
+Use `baudio_open_shared` if setup and playback happen on different registered threads. Access
+remains exclusive. Concurrent operations return zero when the handle is busy and a rejected
+render writes silence. Serialize commands between callbacks and stop callbacks before closing.
+See [mobile builds](mobile.md) for target flags and host responsibilities.
