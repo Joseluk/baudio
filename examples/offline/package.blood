@@ -1,0 +1,7 @@
+Package {
+    name: "offline"
+    src: "."
+    entry: "offline.main"
+    deps: [Dep { name: "baudio" }]
+    caps: [.Stdio]
+}

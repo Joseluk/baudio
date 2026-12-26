@@ -1,0 +1,56 @@
+/// The Blood side of tools/compare.py. Output the exact sample bits, independent of locale.
+namespace samples
+
+priv fn signal(mut mixer: baudio.Mixer, seed: u64, options: baudio.Options) fails { baudio.Error } {
+    let format = mixer.format()
+    let pcm = Vec.filled(53 * format.channels, 0.0f32)
+    if seed == 0 {
+        pcm[0] = 1.0
+        pcm[7] = -0.5
+        pcm[60] = 0.5
+        pcm[105] = -1.0
+    } else {
+        for i in 0..pcm.len() {
+            pcm[i] = (((i * 37 + seed * 13) % 97).to_f32() - 48.0) / 64.0
+        }
+    }
+    let id = mixer.add(baudio.Clip.new(format, move pcm)?)?
+    let _ = mixer.play(id, options)?
+}
+
+priv fn emit(name: str, mut mixer: baudio.Mixer) needs { std.sys.Stdio } fails { baudio.Error, std.sys.IoError } {
+    let channels = mixer.format().channels
+    let storage = Vec.filled(23 * channels, 0.0f32)
+    for count in [1u64, 3, 7, 2, 17, 23] {
+        let block = storage.slice_mut(0, count * channels)
+        mixer.render(mut block)?
+        for sample in block { std.sys.Stdio.write_out("$name ${sample.to_bits()}\n")? }
+    }
+}
+
+pub fn main() needs { std.sys.Stdio } fails { baudio.Error, std.sys.IoError } {
+    let two = baudio.Mixer.new(.{}, 3)?
+    emit("silence", mut two)?
+
+    let mono = baudio.Mixer.new(.{ channels: 1 }, 1)?
+    signal(mut mono, 1, fade: .{ start: 0.0, frames: 19 }, pan: -0.5, volume: 0.75)?
+    emit("mono", mut mono)?
+
+    signal(mut two, 2, pan: 0.375, volume: 0.625)?
+    emit("balance", mut two)?
+
+    signal(mut two, 3, fade: .{ end: 0.0, frames: 37 }, mode: .Pan, pan: -0.25)?
+    emit("pan", mut two)?
+
+    let quad = baudio.Mixer.new(.{ channels: 4 }, 1)?
+    signal(mut quad, 4, fade: .{ end: 0.25, frames: 13 }, mode: .Pan, pan: 0.75, volume: 0.5)?
+    emit("quad", mut quad)?
+
+    signal(mut two, 5, fade: .{ start: 0.25, end: 0.75, frames: 11 }, pan: -0.25, volume: 1.5)?
+    signal(mut two, 6, mode: .Pan, pan: 0.75)?
+    signal(mut two, 7, fade: .{ end: 0.0, frames: 31 }, pan: 2.0, volume: 0.875)?
+    emit("mix", mut two)?
+
+    signal(mut two, 0, .{})?
+    emit("impulse", mut two)?
+}

@@ -1,0 +1,7 @@
+Package {
+    name: "samples"
+    src: "."
+    entry: "samples.main"
+    deps: [Dep { name: "baudio" }]
+    caps: [.Stdio]
+}

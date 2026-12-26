@@ -1,0 +1,18 @@
+/// Render two delayed impulses to a stereo buffer without opening a device.
+namespace offline
+
+pub fn main() needs { std.sys.Stdio } fails { baudio.Error, std.sys.IoError } {
+    let mixer = baudio.Mixer.new(.{}, 2)?
+    let pulse = mixer.add(baudio.Clip.new(.{ channels: 1 }, [1.0, 0.0, -0.5])?)?
+    let _ = mixer.play(pulse, pan: -1.0, volume: 0.5)?
+    let _ = mixer.play(pulse, pan: 1.0, delay: 2, fade: .{ end: 0.0, frames: 4 })?
+
+    let storage = Vec.filled(6, 0.0f32)
+    for _ in 0..2 {
+        let block = storage.view_of_mut()
+        mixer.render(mut block)?
+        for frame in 0..3 {
+            std.sys.Stdio.write_out("${block[2 * frame]} ${block[2 * frame + 1]}\n")?
+        }
+    }
+}
