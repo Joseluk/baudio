@@ -82,9 +82,9 @@ positions, inconsistent block transitions and impossible granules.
 Run the pure Blood tests from the workspace root.
 
 ```sh
-blood --db .blood/db check
-blood --db .blood/db lint
-blood --db .blood/db test pkg/baudio/vorbis --release
+blood check
+blood lint
+blood test pkg/baudio/vorbis --release
 ```
 
 The [fixture builder](../pkg/baudio/vorbis/fixture_tests.blood) packs
@@ -93,21 +93,32 @@ samples against a direct cosine sum, cross both window transitions, cover
 truncated prefixes and mutate packets behind repaired checksums.
 
 For an independent comparison, install Python 3 and FFmpeg with the
-libvorbis encoder. The second comparison also needs its libvorbis decoder.
-On Windows use `target/vorbis-check.exe` in all three commands.
+libvorbis encoder. On Windows use `target/vorbis-check.exe` in both commands.
 
 ```sh
 mkdir -p target
-blood --db .blood/db build vorbis_check.main --release -o target/vorbis-check
+blood build vorbis_check.main --release -o target/vorbis-check
 python tools/compare_vorbis.py --candidate target/vorbis-check
-python tools/compare_vorbis.py --candidate target/vorbis-check --decoder libvorbis
 ```
+
+For a second, independent float comparison, use libvorbisfile directly. On Ubuntu install
+`libvorbis-dev` and run the following commands.
+
+```sh
+clang tools/reference/vorbis.c -lvorbisfile -o target/vorbis-reference
+python tools/compare_vorbis.py --candidate target/vorbis-check --vorbisfile target/vorbis-reference
+```
+
+Recent FFmpeg builds with a floating-point libvorbis decoder also support
+`--decoder libvorbis`. The FFmpeg 6.1 wrapper on Ubuntu returns 16-bit intermediate audio.
+The comparator detects that conversion and keeps the original float tolerance.
 
 [The script](../tools/compare_vorbis.py) generates eight in-memory cases
 at 8–48 kHz with silence, separate impulses and seeded aperiodic noise.
 FFmpeg encodes them with a 20 ms page target so it can also resolve
 end trimming on short inputs. The script checks the final granule, exact
-frame count, format, stereo impulse positions and every sample. Limits
+frame count, format, stereo impulse positions and every sample. The Blood driver also
+compares 197-frame reads against the whole clip bit for bit. Limits
 are `2e-6` peak absolute error and `2e-7` RMS error per case.
 
 On Windows with Blood 0.0.23 and FFmpeg 9.0.2 both decoders matched all

@@ -82,5 +82,5 @@ Use `target/flac-check.exe` on Windows. The same `--header` option as the
 The [generator](../tools/compare_flac.py) constructs signed impulses, silence, finite steps and
 deterministic noise, with 1, 2, 4 and 6 channels at 16 or 24 bits. The [Blood driver](../examples/flac-check)
 compares whole decoding with 317-frame reads. The script compares both that result and
-[miniaudio's FLAC output](../tools/reference/flac.c) byte for byte with float32 values calculated
+[miniaudio's FLAC output](../tools/reference/decoder.c) byte for byte with float32 values calculated
 from the source integers. No stored audio assets are required.

@@ -92,7 +92,7 @@ def main():
     target.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target, prefix="flac-") as directory:
         root = Path(directory)
-        reference = build_reference(root, args.header, Path(clang).resolve(), False, "flac")
+        reference = build_reference(root, args.header, Path(clang).resolve(), False, "decoder")
         for case in CASES:
             verify(case, root, ffmpeg, args.candidate.resolve(), reference)
 

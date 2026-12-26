@@ -19,8 +19,9 @@ fixtures or recordings are bundled.
 These references describe the wire format and synthesis rules. The
 [miniaudio revision used for baudio](../THIRD-PARTY-NOTICES.md) has no
 built-in Vorbis implementation. The optional comparison runs an independently
-installed FFmpeg with libvorbis support through pipes. Neither library is
-linked into baudio.
+installed FFmpeg with libvorbis support through pipes. The optional
+[float oracle](../tools/reference/vorbis.c) links libvorbisfile separately.
+Neither library is linked into baudio.
 
 ## Numerical conventions
 

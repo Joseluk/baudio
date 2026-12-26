@@ -18,6 +18,9 @@ and deterministic. Test different block boundaries and malformed input.
 On Linux, Blood links with Clang 16 or later. For the whole workspace on Debian or Ubuntu, run
 `sudo apt install clang lld libasound2-dev libpulse-dev`. Only the separate
 [PulseAudio smoke test](docs/linux.md#test-without-speakers) needs the `pulseaudio` executable.
+The optional [FLAC](docs/flac.md#reproduce-the-comparison), [MP3](docs/mp3.md#verification)
+and [Vorbis](docs/vorbis.md#verification) comparisons use FFmpeg. The second Vorbis reference
+links libvorbisfile (`libvorbis-dev` on Ubuntu).
 On Windows Blood needs
 Clang and the Visual Studio Build Tools, as [its guide](https://github.com/anomalyco/blood/blob/HEAD/docs/windows-bootstrap.md#install-it) says.
 

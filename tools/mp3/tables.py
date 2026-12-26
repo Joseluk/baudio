@@ -78,9 +78,15 @@ def generate(header):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("header", type=Path)
+    parser.add_argument("--check", action="store_true", help="compare without rewriting the source")
     args = parser.parse_args()
     output = Path(__file__).resolve().parents[2] / "pkg/baudio/mp3/tables.blood"
-    output.write_bytes(generate(args.header.read_bytes()).encode())
+    generated = generate(args.header.read_bytes()).encode()
+    if args.check:
+        if output.read_bytes() != generated:
+            raise SystemExit("MP3 tables differ from the pinned miniaudio revision")
+    else:
+        output.write_bytes(generated)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,20 @@ pub fn main() needs { std.sys.Stdio }
     fails { std.sys.IoError, baudio.vorbis.Error, baudio.WavError } {
     let data = std.sys.Stdio.read_all_bytes(67108864)?
     let clip = baudio.vorbis.decode(data.view_of(), 67108864)?
+    let reader = baudio.vorbis.Decoder.open(data.view_of())?
+    let channels = reader.format().channels
+    let storage = Vec.filled(197 * channels, 0.0f32)
+    let block = storage.view_of_mut()
+    let written = 0u64
+    while written < clip.frames() {
+        let count = reader.read_into(mut block)?
+        assert count != 0 && written + count <= clip.frames()
+        for i in 0..count * channels {
+            assert block[i].to_bits() == clip.samples()[written * channels + i].to_bits()
+        }
+        written += count
+    }
+    assert reader.read_into(mut block)? == 0
     let bytes = baudio.encode_wav(clip, .F32)?
     std.sys.Stdio.write_out(bytes.view_of())?
 }

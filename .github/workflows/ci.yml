@@ -27,7 +27,7 @@ jobs:
       - name: Install Linux adapter dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld ffmpeg libasound2-dev libpulse-dev pulseaudio
+          sudo apt-get install -y --no-install-recommends clang lld ffmpeg libasound2-dev libpulse-dev libvorbis-dev pulseaudio
       - run: blood check
       - run: blood lint
       - run: blood test --release
@@ -41,6 +41,17 @@ jobs:
         run: |
           blood build flac_check.main --release -o target/flac-check
           python3 tools/compare_flac.py --candidate target/flac-check
+      - name: Compare MP3 with FFmpeg and miniaudio
+        run: |
+          python3 tools/mp3/tables.py target/miniaudio-*.h --check
+          blood build mp3_check.main --release -o target/mp3-check
+          python3 tools/compare_mp3.py --candidate target/mp3-check
+      - name: Compare Ogg Vorbis with FFmpeg and libvorbisfile
+        run: |
+          blood build vorbis_check.main --release -o target/vorbis-check
+          python3 tools/compare_vorbis.py --candidate target/vorbis-check
+          clang tools/reference/vorbis.c -lvorbisfile -o target/vorbis-reference
+          python3 tools/compare_vorbis.py --candidate target/vorbis-check --vorbisfile target/vorbis-reference
       - name: Exercise PulseAudio on an isolated null sink
         run: |
           blood build linux_output.main --release -o target/linux-output

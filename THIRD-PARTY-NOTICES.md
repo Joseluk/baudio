@@ -14,7 +14,10 @@ Doppler calculations of `ma_spatializer`. The scaling and truncation rules in
 `ma_pcm_f32_to_*__reference` functions with no dither. `pkg/baudio/resampler.blood`
 adapts the clock and low-pass stages of `ma_linear_resampler`, `ma_lpf`, `ma_lpf2` and
 `ma_biquad`. The test programs in `tools/reference` call the original implementation separately,
-including its FLAC decoder. The header is downloaded only for comparison.
+including its FLAC decoder. The MP3 decoder and generated tables in `pkg/baudio/mp3`
+also adapt the embedded dr_mp3 0.7.4 under the same license. See the
+[MP3 source and table notice](docs/mp3-notice.md) for the functions, formulas and reproduction
+command. The header is used only for comparison and table generation.
 
 ```text
 This software is available as a choice of the following licenses. Choose
@@ -65,3 +68,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Format references and external test tools
+
+The native FLAC reader follows [RFC 9639](https://www.rfc-editor.org/rfc/rfc9639.html).
+The Ogg Vorbis reader implements the Xiph.Org framing and Vorbis I specifications.
+Its [implementation notes](docs/vorbis-notice.md) give the references and numerical conventions.
+The optional comparison scripts run an independently installed FFmpeg to encode or decode
+synthetic test signals. No FFmpeg, libmp3lame or libvorbis binaries or source are included.

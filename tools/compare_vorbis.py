@@ -7,6 +7,7 @@ import random
 import struct
 import subprocess
 import sys
+import tempfile
 
 PEAK_LIMIT = 2e-6
 RMS_LIMIT = 2e-7
@@ -88,9 +89,15 @@ def compare(args, kind, rate, channels, frames, quality):
     ], signal(kind, channels, frames))
     if final_granule(ogg) != frames:
         raise ValueError("encoder granule disagrees with source length")
-    reference = run(ffmpeg + [
-        "-c:a", args.decoder, "-i", "pipe:0", "-f", "f32le", "pipe:1",
-    ], ogg)
+    if args.vorbisfile:
+        with tempfile.TemporaryDirectory(dir=args.candidate.parent) as tmp:
+            path = Path(tmp) / "signal.ogg"
+            path.write_bytes(ogg)
+            reference = run([args.vorbisfile, path], b"")
+    else:
+        reference = run(ffmpeg + [
+            "-c:a", args.decoder, "-i", "pipe:0", "-f", "f32le", "pipe:1",
+        ], ogg)
     actual = unpack_wave(run([args.candidate], ogg), rate, channels)
     if len(actual) != 4 * channels * frames or len(reference) != len(actual):
         raise ValueError(f"expected {frames} frames, got {len(actual) // (4 * channels)} "
@@ -101,6 +108,10 @@ def compare(args, kind, rate, channels, frames, quality):
     wanted = struct.unpack(f"<{count}f", reference)
     if not all(map(math.isfinite, got)) or not all(map(math.isfinite, wanted)):
         raise ValueError("nonfinite PCM")
+    if not args.vorbisfile and args.decoder == "libvorbis" and kind == "noise" and all(
+        (x * 32768).is_integer() for x in wanted
+    ):
+        raise ValueError("this FFmpeg libvorbis wrapper returns 16-bit PCM, use --vorbisfile for float output")
     if kind == "silence" and any(got):
         raise ValueError("nonzero silence")
     if kind != "silence" and not any(got):
@@ -123,7 +134,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--ffmpeg", default="ffmpeg")
-    parser.add_argument("--decoder", choices=["vorbis", "libvorbis"], default="vorbis")
+    reference = parser.add_mutually_exclusive_group()
+    reference.add_argument("--decoder", choices=["vorbis", "libvorbis"], default="vorbis")
+    reference.add_argument("--vorbisfile", type=Path, help="path to the compiled tools/reference/vorbis.c driver")
     args = parser.parse_args()
     args.candidate = args.candidate.resolve()
     for case in CASES:
@@ -132,7 +145,8 @@ def main():
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             print(f"failed {case} {exc}", file=sys.stderr)
             return 1
-    print(f"passed {len(CASES)} cases against FFmpeg {args.decoder}")
+    label = "libvorbisfile" if args.vorbisfile else f"FFmpeg {args.decoder}"
+    print(f"passed {len(CASES)} cases against {label}")
     return 0
 
 

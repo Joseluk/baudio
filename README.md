@@ -49,7 +49,8 @@ Experimental. The public API can change.
 - [PCM and WAV](docs/wav.md) handle U8, S16, S24, S32 and float32 in memory, as a whole
   clip or in caller-sized blocks.
   Run `blood run wav_example.main` for the encode, decode and mix path.
-- The optional [FLAC decoder](docs/flac.md) reads whole clips or bounded blocks from memory.
+- Optional [FLAC](docs/flac.md), [MP3](docs/mp3.md) and [Ogg Vorbis](docs/vorbis.md)
+  packages decode whole clips or blocks from borrowed memory. Each guide lists supported profiles.
 - The [device queue and WASAPI adapter](docs/devices.md), [ALSA and PulseAudio](docs/linux.md)
   and [Core Audio](docs/coreaudio.md) are optional. Device code stays outside the mixer.
   The macOS playback path still needs a native device test.
@@ -73,7 +74,8 @@ python tools/compare.py --candidate target/samples
 
 See [build prerequisites](CONTRIBUTING.md#build-and-test) for Linux device packages.
 Use `target/samples.exe` in both commands on Windows. The last step needs Python 3 and Clang.
-It downloads and verifies the header, or accepts an offline copy via `--header path/to/miniaudio.h`.
+It verifies the header on every run and caches the download under `target/`. For a fully
+offline comparison, pass `--header path/to/miniaudio.h`.
 See [what is compared](docs/mixer.md#comparison).
 
 ## The family

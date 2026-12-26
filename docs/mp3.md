@@ -105,14 +105,14 @@ terms scaled by `1 / 65536`. See [sources and table generation](mp3-notice.md).
 ## Verification
 
 Run from the repository root with Blood 0.0.23. The optional comparison needs
-Python 3 and FFmpeg with libmp3lame and mp3float. Create `target` first and
+Python 3, Clang and FFmpeg with libmp3lame and mp3float. Create `target` first and
 append `.exe` to both binary paths on Windows.
 
 ```sh
-blood --db .blood/db check
-blood --db .blood/db lint
-blood --db .blood/db test baudio.mp3 --release
-blood --db .blood/db build mp3_check.main --release -o target/mp3-check
+blood check
+blood lint
+blood test baudio.mp3 --release
+blood build mp3_check.main --release -o target/mp3-check
 python tools/compare_mp3.py --candidate target/mp3-check
 ```
 
@@ -122,7 +122,13 @@ impulses and deterministic aperiodic noise at all nine rates. It also constructs
 MPEG-1 spectral impulses for intensity and mixed blocks. It inspects actual coding
 modes, requires exact channel order and length, and compares each interleaved
 sample with FFmpeg without alignment shifts. Per-case limits are `1e-5` peak
-absolute error and `1e-6` RMS. A Windows run with FFmpeg 9.0.2 passed all 18
-cases with worst peak `1.76e-6` and worst RMS `2.30e-7`. These fixtures cover
+absolute error and `1e-6` RMS. The second reference builds [miniaudio](../tools/reference/decoder.c)
+with `MA_DR_MP3_FLOAT_OUTPUT` to avoid its default 16-bit intermediate quantization.
+For that comparison the limits are `1e-6` peak and `2e-7` RMS. Use `--header path/to/miniaudio.h`
+for a pre-downloaded pinned header, or `--ffmpeg-only` to skip this second reference.
+
+A Windows run with FFmpeg 9.0.2 passed all 18 cases with worst peak `1.76e-6`
+and worst RMS `2.30e-7`. Against the float miniaudio reference the corresponding
+errors were `3.73e-7` and `3.84e-8`. These fixtures cover
 selected combinations of rates, coding modes and bitrates, including a 311-frame
 gapless clip. They are not an exhaustive conformance suite.

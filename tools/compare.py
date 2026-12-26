@@ -37,19 +37,32 @@ for encoding in ("u8", "s16", "s24", "s32", "f32"):
     CASES.extend([(f"packed-{encoding}", 53, 1), (f"decoded-{encoding}", 53, 1)])
 
 
-def build_reference(directory, header, clang, native, driver="mixer"):
+def pinned_header(header):
     revision = TOOLS.parent / "pkg" / "baudio" / "lib.blood"
     if f'MINIAUDIO_REVISION: str = "{REVISION}"' not in revision.read_text(encoding="utf-8"):
         raise ValueError("the reference commit differs from baudio.MINIAUDIO_REVISION")
-    if header is None:
+    cached = TOOLS.parent / "target" / f"miniaudio-{REVISION}.h"
+    if header is not None:
+        data = header.read_bytes()
+    elif cached.exists():
+        data = cached.read_bytes()
+    else:
         with urllib.request.urlopen(URL, timeout=30) as response:
             data = response.read()
-    else:
-        data = header.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
     if digest != SHA256:
         raise ValueError(f"miniaudio.h SHA-256 mismatch: expected {SHA256}, got {digest}")
-    (directory / "miniaudio.h").write_bytes(data)
+    if header is None and not cached.exists():
+        cached.parent.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=cached.parent) as tmp:
+            path = Path(tmp) / "miniaudio.h"
+            path.write_bytes(data)
+            path.replace(cached)
+    return data
+
+
+def build_reference(directory, header, clang, native, driver="mixer"):
+    (directory / "miniaudio.h").write_bytes(pinned_header(header))
 
     source = TOOLS / "reference" / f"{driver}.c"
     exe = directory / (driver + (".exe" if os.name == "nt" else ""))

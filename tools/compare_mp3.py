@@ -1,12 +1,15 @@
-"""Check synthetic Layer III streams against FFmpeg's floating-point decoder."""
+"""Check synthetic Layer III streams against FFmpeg and the pinned miniaudio float decoder."""
 
 import argparse
 from dataclasses import dataclass
 import math
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import tempfile
+
+from compare import build_reference
 
 
 @dataclass(frozen=True)
@@ -162,7 +165,7 @@ def encode(case, common, path):
     ], synthetic(case, case.frames))
 
 
-def check_pcm(case, candidate, common, path):
+def check_pcm(case, candidate, common, path, miniaudio):
     reference = run(common + ["-c:a", "mp3float", "-i", str(path), "-f", "f32le", "pipe:1"])
     data = path.read_bytes()
     features, raw_frames = inspect(data, case)
@@ -191,6 +194,21 @@ def check_pcm(case, candidate, common, path):
     if peak > 1e-5 or rms > 1e-6:
         i = errors.index(peak)
         raise ValueError(f"frame {i // channels} channel {i % channels}: expected {expected[i]}, got {actual[i]}")
+    if miniaudio:
+        raw = run([miniaudio, path])
+        if len(raw) != count * channels * 4:
+            raise ValueError(f"miniaudio length mismatch: {len(raw)} bytes for {count} frames")
+        pinned = struct.unpack(f"<{count * channels}f", raw)
+        if not all(map(math.isfinite, pinned)):
+            raise ValueError("non-finite miniaudio output")
+        errors = [abs(a - b) for a, b in zip(pinned, actual)]
+        peak = max(errors)
+        rms = math.sqrt(math.fsum(x * x for x in errors) / len(errors))
+        print(f"  miniaudio float: max {peak:.3g}  RMS {rms:.3g}")
+        if peak > 1e-6 or rms > 2e-7:
+            i = errors.index(peak)
+            raise ValueError(f"miniaudio frame {i // channels} channel {i % channels}: "
+                             f"expected {pinned[i]}, got {actual[i]}")
     return features
 
 
@@ -198,6 +216,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate", required=True, type=Path)
     parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--header", type=Path, help="local copy of the pinned miniaudio.h")
+    parser.add_argument("--clang", default="clang")
+    parser.add_argument("--ffmpeg-only", action="store_true", help="skip the miniaudio build")
     args = parser.parse_args()
     failed = []
     features = set()
@@ -209,13 +230,19 @@ def main():
         cases.append((case, intensity(block, ms, pos)))
     with tempfile.TemporaryDirectory(dir=candidate.parent) as tmp:
         path = Path(tmp) / "signal.mp3"
+        miniaudio = None
+        if not args.ffmpeg_only:
+            clang = shutil.which(args.clang)
+            if not clang:
+                parser.error("Clang is required for the pinned reference")
+            miniaudio = build_reference(Path(tmp), args.header, Path(clang).resolve(), False, "decoder")
         for case, data in cases:
             try:
                 if data is None:
                     encode(case, common, path)
                 else:
                     path.write_bytes(data)
-                features.update(check_pcm(case, candidate, common, path))
+                features.update(check_pcm(case, candidate, common, path, miniaudio))
             except (ValueError, struct.error) as error:
                 print(f"{case.name}: {error}")
                 failed.append(case.name)
