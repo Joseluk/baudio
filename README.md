@@ -39,6 +39,8 @@ for lifetimes, routing, units and the callback contract.
 Experimental. The public API can change.
 
 - Multiple voices share PCM clips. Each has a cursor, gain, stereo pan, pitch, delay, loop and linear fade.
+- [Streaming voices](docs/streams.md) use bounded input buffers and preserve fractional playback
+  across refills. [Virtual voices](docs/mixer.md#large-voice-pools) keep time without mixing.
 - Nested buses control groups and the master. Blocks can have any whole number of frames.
 - A [filtered streaming resampler](docs/mixer.md#filtered-streams) reports consumed and
   written frames for each pair of input and output buffers.

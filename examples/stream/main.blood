@@ -1,0 +1,38 @@
+/// Mix a WAV in small pieces alongside a resident clip. This example never opens a device.
+namespace stream
+
+pub fn main() needs { std.sys.Stdio } fails { baudio.Error, baudio.WavError, std.sys.IoError } {
+    let source = baudio.Format { channels: 1, sample_rate: 24000 }
+    let input = Vec.filled(513, 0.0f32)
+    input[0] = 1.0
+    input[127] = -0.5
+    input[512] = 0.25
+    let bytes = baudio.encode_wav(baudio.Clip.new(source, move input)?, .S24)?
+    let wav = baudio.Wav.parse(bytes.view_of())?
+
+    let mix = baudio.Mixer.new(.{}, 2)?
+    let pulse = mix.add(baudio.Clip.new(.{ channels: 1 }, [0.125])?)?
+    let _ = mix.play(pulse, pan: 1.0, delay: 7)?
+    let stream = mix.add_stream(wav.format(), 97)?
+    let voice = mix.play_stream(stream, .{ pan: -1.0 })?
+    let decoded = Vec.filled(97, 0.0f32)
+    let storage = Vec.filled(256, 0.0f32)
+    let first = 0u64
+    let nonzero = 0u64
+    while mix.is_active(voice) {
+        let room = mix.stream_info(stream)?.free()
+        if first < wav.frames() && room != 0 {
+            let buffer = decoded.slice_mut(0, room)
+            let count = wav.read_into(first, mut buffer)?
+            first += mix.write_stream(stream, buffer[..count])?
+            if first == wav.frames() { mix.finish_stream(stream)? }
+        }
+        let block = storage.view_of_mut()
+        mix.render(mut block)?
+        for sample in block { if sample != 0.0 { nonzero += 1 } }
+    }
+    let info = mix.stream_info(stream)?
+    assert info.consumed == 513 && info.underrun_frames == 0
+    std.sys.Stdio.write_out("${info.consumed} frames through a ${info.capacity}-frame stream, $nonzero nonzero samples.\n")?
+    mix.remove_stream(stream)?
+}

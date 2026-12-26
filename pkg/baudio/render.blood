@@ -20,6 +20,42 @@ priv fn read_sample(samples: [f32], a: u64, b: u64, t: f32) -> f32 {
     interpolate(samples[a], samples[b], t)
 }
 
+@inline
+priv fn mix_frame(mut voice: Voice, samples: [f32], inputs: u64, a: u64, b: u64,
+                  mut output: [f32], channels: u64, out: u64, period: u64) {
+    let t = voice.fraction.to_f32() / period.to_f32()
+    let gain = next_gain(mut voice.fader)
+
+    if channels == 2 {
+        let left = read_sample(samples, a, b, t) * gain
+        let right = if inputs == 1 { left } else { read_sample(samples, a + 1, b + 1, t) * gain }
+        let pair = stereo(voice.pan, left * channel_level(voice.space, 0), right * channel_level(voice.space, 1))
+        output[out] += pair.0 * voice.volume
+        output[out + 1] += pair.1 * voice.volume
+    } else if channels == 1 && inputs > 1 {
+        let sum = 0.0f32
+        for c in 0..inputs { sum += read_sample(samples, a + c, b + c, t) }
+        output[out] += (sum / inputs.to_f32()) * gain * channel_level(voice.space, 0) * voice.volume
+    } else {
+        for c in 0..channels {
+            let src = if inputs == 1 { 0 } else { c }
+            let sample = read_sample(samples, a + src, b + src, t) * gain
+            output[out + c] += sample * channel_level(voice.space, c) * voice.volume
+        }
+    }
+}
+
+@inline
+priv fn advance_frame(mut voice: Voice, whole: u64, fraction: u64, period: u64) {
+    if voice.space.frame < voice.space.frames { voice.space.frame += 1 }
+    voice.frame += whole
+    voice.fraction += fraction
+    if voice.fraction >= period {
+        voice.frame += 1
+        voice.fraction -= period
+    }
+}
+
 // Once a voice reaches the last frame, interpolate toward the loop start or hold the last sample.
 priv fn render_voice(mut voice: Voice, clip: Clip, format: Format, mut output: [f32], base: u64, frames: u64) {
     let skip = std.num.min(voice.delay, frames)
@@ -48,35 +84,8 @@ priv fn render_voice(mut voice: Voice, clip: Clip, format: Format, mut output: [
                    else if voice.looping { 0 } else { voice.frame }
         let a = voice.frame * inputs
         let b = next * inputs
-        let t = voice.fraction.to_f32() / period.to_f32()
-        let gain = next_gain(mut voice.fader)
-        let out = base + i * channels
-
-        if channels == 2 {
-            let left = read_sample(samples, a, b, t) * gain
-            let right = if inputs == 1 { left } else { read_sample(samples, a + 1, b + 1, t) * gain }
-            let pair = stereo(voice.pan, left * channel_level(voice.space, 0), right * channel_level(voice.space, 1))
-            output[out] += pair.0 * voice.volume
-            output[out + 1] += pair.1 * voice.volume
-        } else if channels == 1 && inputs > 1 {
-            let sum = 0.0f32
-            for c in 0..inputs { sum += read_sample(samples, a + c, b + c, t) }
-            output[out] += (sum / inputs.to_f32()) * gain * channel_level(voice.space, 0) * voice.volume
-        } else {
-            for c in 0..channels {
-                let src = if inputs == 1 { 0 } else { c }
-                let sample = read_sample(samples, a + src, b + src, t) * gain
-                output[out + c] += sample * channel_level(voice.space, c) * voice.volume
-            }
-        }
-
-        if voice.space.frame < voice.space.frames { voice.space.frame += 1 }
-        voice.frame += whole
-        voice.fraction += fraction
-        if voice.fraction >= period {
-            voice.frame += 1
-            voice.fraction -= period
-        }
+        mix_frame(mut voice, samples, inputs, a, b, mut output, channels, base + i * channels, period)
+        advance_frame(mut voice, whole, fraction, period)
         if voice.frame >= length {
             if !voice.looping {
                 voice.active = false
@@ -84,6 +93,16 @@ priv fn render_voice(mut voice: Voice, clip: Clip, format: Format, mut output: [
             }
             voice.frame %= length
         }
+    }
+}
+
+priv fn render_source(mut voice: Voice, clips: Vec<Source>, mut streams: Vec<Stream>,
+                      format: Format, mut output: [f32], base: u64, count: u64) {
+    let index = voice.source
+    if voice.streaming {
+        render_stream(mut voice, mut streams[index], format, mut output, base, count)
+    } else if clips[index].clip is .Some(clip) {
+        render_voice(mut voice, clip, format, mut output, base, count)
     }
 }
 
@@ -108,14 +127,14 @@ pub fn Mixer.render(mut mixer: Mixer, mut output: [f32]) fails { Error } {
                 mask &= mask - 1
                 let bus = mixer.voices[i].bus
                 if mixer.voices[i].paused || mixer.buses[bus].blocked { continue }
-                if mixer.sources[mixer.voices[i].source].clip is .Some(clip) {
-                    if bus == 0 {
-                        render_voice(mut mixer.voices[i], clip, mixer.format, mut output, base, count)
-                    } else {
-                        render_voice(mut mixer.voices[i], clip, mixer.format, mut scratch, (bus - 1) * stride, count)
-                    }
-                    if !mixer.voices[i].active { free_slot(mut mixer.active, i) }
+                if bus == 0 {
+                    render_source(mut mixer.voices[i], mixer.sources, mut mixer.streams,
+                                  mixer.format, mut output, base, count)
+                } else {
+                    render_source(mut mixer.voices[i], mixer.sources, mut mixer.streams,
+                                  mixer.format, mut scratch, (bus - 1) * stride, count)
                 }
+                if !mixer.voices[i].active { free_slot(mut mixer.active, i) }
             }
         }
         drain_buses(mut mixer.buses, mut scratch, mut output, base, channels, count)

@@ -21,6 +21,10 @@ pub enum Error {
     InvalidEmitter
     InvalidListener
     InvalidLayout
+    UnknownStream
+    StreamInUse
+    StreamEnded
+    NonSeekable
     InvalidFrame
 }
 

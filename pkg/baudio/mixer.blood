@@ -39,6 +39,8 @@ priv struct Voice {
     priv paused: bool = false
     priv virtualized: bool = false
     priv source: u64 = 0
+    priv streaming: bool = false
+    priv rate: u32 = 0
     priv bus: u64 = 0
     priv frame: u64 = 0
     priv fraction: u64 = 0
@@ -56,6 +58,7 @@ priv struct Voice {
 pub struct Mixer {
     priv format: Format
     priv sources: Vec<Source>
+    priv streams: Vec<Stream> = []
     priv voices: Vec<Voice>
     priv active: Active
     priv buses: Vec<Bus>
@@ -78,12 +81,13 @@ pub fn Mixer.format(mixer: Mixer) -> Format { mixer.format }
 
 pub fn Mixer.capacity(mixer: Mixer) -> u64 { mixer.voices.len() }
 
+priv fn check_layout(inputs: u64, outputs: u64) fails { Error } {
+    if inputs != outputs && inputs != 1 && outputs != 1 { fail .ChannelMismatch }
+}
+
 /// Matching layouts pass through. Mono duplicates to all outputs or averages all inputs.
 pub fn Mixer.add(mut mixer: Mixer, move clip: Clip) -> ClipId fails { Error } {
-    let channels = clip.format.channels
-    if channels != mixer.format.channels && channels != 1 && mixer.format.channels != 1 {
-        fail .ChannelMismatch
-    }
+    check_layout(clip.format.channels, mixer.format.channels)?
     for i in 0..mixer.sources.len() {
         if mixer.sources[i].clip is .None {
             mixer.sources[i].clip = .Some(move clip)
@@ -107,7 +111,7 @@ priv fn source_index(mixer: Mixer, id: ClipId) -> u64 fails { Error } {
 pub fn Mixer.remove(mut mixer: Mixer, id: ClipId) -> Clip fails { Error } {
     let index = source_index(mixer, id)?
     for voice in mixer.voices {
-        if voice.active && voice.source == index { fail .ClipInUse }
+        if voice.active && !voice.streaming && voice.source == index { fail .ClipInUse }
     }
     let old = std.mem.replace(mut mixer.sources[index].clip, .None)
     mixer.sources[index].generation = id.generation.wrapping_add(1)
@@ -118,17 +122,23 @@ pub fn Mixer.remove(mut mixer: Mixer, id: ClipId) -> Clip fails { Error } {
 /// Start a voice in a free slot, or report the limit without interrupting other voices.
 pub fn Mixer.play(mut mixer: Mixer, id: ClipId, options: Options) -> VoiceId fails { Error } {
     let source = source_index(mixer, id)?
-    let bus = bus_index(mixer, options.bus)?
     let .Some(clip) = mixer.sources[source].clip else { fail .UnknownClip }
+    let rate = clip.format.sample_rate
+    start_voice(mut mixer, source, rate, false, options)?
+}
+
+priv fn start_voice(mut mixer: Mixer, source: u64, rate: u32, streaming: bool, options: Options)
+    -> VoiceId fails { Error } {
+    let bus = bus_index(mixer, options.bus)?
     check_gain(options.volume)?
     check_fade(options.fade)?
     let pan = panner(options.pan, options.mode)?
     check_pitch(options.pitch)?
-    let step = source_step(clip.format.sample_rate, options.pitch, 1.0)
+    let step = source_step(rate, options.pitch, 1.0)
     let index = reserve_slot(mut mixer.active, mixer.voices.len())?
     let generation = mixer.voices[index].generation.wrapping_add(1)
     mixer.voices[index] = Voice {
-        source, generation, step, pan, bus, active: true, pitch: options.pitch,
+        source, generation, rate, streaming, step, pan, bus, active: true, pitch: options.pitch,
         volume: options.volume, fader: Fader { curve: options.fade },
         looping: options.looping, delay: options.delay, virtualized: options.virtualized
     }
@@ -159,6 +169,7 @@ pub fn Mixer.set_paused(mut mixer: Mixer, id: VoiceId, paused: bool) fails { Err
 
 pub fn Mixer.set_looping(mut mixer: Mixer, id: VoiceId, looping: bool) fails { Error } {
     let i = voice_index(mixer, id)?
+    if looping && mixer.voices[i].streaming { fail .NonSeekable }
     mixer.voices[i].looping = looping
 }
 
@@ -181,21 +192,24 @@ pub fn Mixer.fade_to(mut mixer: Mixer, id: VoiceId, end: f32, frames: u32) fails
 
 pub fn Mixer.set_pitch(mut mixer: Mixer, id: VoiceId, pitch: f32) fails { Error } {
     let i = voice_index(mixer, id)?
-    let .Some(clip) = mixer.sources[mixer.voices[i].source].clip else { fail .UnknownClip }
     check_pitch(pitch)?
     mixer.voices[i].pitch = pitch
-    mixer.voices[i].step = source_step(clip.format.sample_rate, pitch, mixer.voices[i].space.doppler)
+    mixer.voices[i].step = source_step(mixer.voices[i].rate, pitch, mixer.voices[i].space.doppler)
 }
 
 /// The integer source frame of the next sample, before interpolation.
 pub fn Mixer.position(mixer: Mixer, id: VoiceId) -> u64 fails { Error } {
     let i = voice_index(mixer, id)?
+    if mixer.voices[i].streaming {
+        return mixer.streams[mixer.voices[i].source].consumed.saturating_add(mixer.voices[i].frame)
+    }
     mixer.voices[i].frame
 }
 
 /// Seek within a clip. The delay, envelope and playback settings survive a seek.
 pub fn Mixer.seek(mut mixer: Mixer, id: VoiceId, frame: u64) fails { Error } {
     let i = voice_index(mixer, id)?
+    if mixer.voices[i].streaming { fail .NonSeekable }
     let .Some(clip) = mixer.sources[mixer.voices[i].source].clip else { fail .UnknownClip }
     if frame >= clip.frames() { fail .InvalidFrame }
     mixer.voices[i].frame = frame

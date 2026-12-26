@@ -1,0 +1,7 @@
+Package {
+    name: "stream"
+    src: "."
+    entry: "stream.main"
+    deps: [Dep { name: "baudio" }]
+    caps: [.Stdio]
+}

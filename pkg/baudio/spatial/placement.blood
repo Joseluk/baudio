@@ -17,7 +17,7 @@ priv fn channel_level(ramp: SpeakerRamp, channel: u64) -> f32 {
     interpolate(ramp.start[channel], ramp.end[channel], ramp.frame.to_f32() / ramp.frames.to_f32())
 }
 
-priv fn move_source(mut voice: Voice, spatial: Spatial, channels: u64, rate: u32, frames: u32) {
+priv fn move_source(mut voice: Voice, spatial: Spatial, channels: u64, frames: u32) {
     for c in 0..channels {
         let start = channel_level(voice.space, c)
         voice.space.start[c] = start
@@ -27,7 +27,7 @@ priv fn move_source(mut voice: Voice, spatial: Spatial, channels: u64, rate: u32
     voice.space.frames = frames
     voice.space.frame = 0
     voice.space.doppler = spatial.doppler
-    voice.step = source_step(rate, voice.pitch, spatial.doppler)
+    voice.step = source_step(voice.rate, voice.pitch, spatial.doppler)
 }
 
 /// Place a voice in the current scene. Use zero frames for the initial position.
@@ -36,19 +36,17 @@ pub fn Mixer.place(mut mixer: Mixer, id: VoiceId, move emitter: Emitter, frames:
     let i = voice_index(mixer, id)?
     if !known_layout(mixer.format.channels) { fail .InvalidLayout }
     check_emitter(emitter)?
-    let .Some(clip) = mixer.sources[mixer.voices[i].source].clip else { fail .UnknownClip }
     let spatial = locate(mixer.listener, emitter)
-    move_source(mut mixer.voices[i], spatial, mixer.format.channels, clip.format.sample_rate, frames)
+    move_source(mut mixer.voices[i], spatial, mixer.format.channels, frames)
     mixer.voices[i].emitter = .Some(move emitter)
 }
 
 /// Unplace the voice immediately, retaining its explicit pan, pitch and envelope.
 pub fn Mixer.unplace(mut mixer: Mixer, id: VoiceId) fails { Error } {
     let i = voice_index(mixer, id)?
-    let .Some(clip) = mixer.sources[mixer.voices[i].source].clip else { fail .UnknownClip }
     mixer.voices[i].emitter = .None
     mixer.voices[i].space = SpeakerRamp {}
-    mixer.voices[i].step = source_step(clip.format.sample_rate, mixer.voices[i].pitch, 1.0)
+    mixer.voices[i].step = source_step(mixer.voices[i].rate, mixer.voices[i].pitch, 1.0)
 }
 
 /// Update all placed voices. Ordinary voices are independent of the listener.
@@ -58,9 +56,7 @@ pub fn Mixer.set_listener(mut mixer: Mixer, move listener: Listener, frames: u32
         if !voice.active { continue }
         if voice.emitter is .Some(emitter) {
             let spatial = locate(listener, emitter)
-            if mixer.sources[voice.source].clip is .Some(clip) {
-                move_source(mut voice, spatial, mixer.format.channels, clip.format.sample_rate, frames)
-            }
+            move_source(mut voice, spatial, mixer.format.channels, frames)
         }
     }
     mixer.listener = move listener
