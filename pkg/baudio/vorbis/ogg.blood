@@ -32,6 +32,7 @@ priv struct Stream {
     priv sequence: u32 = 0
     priv granule: u64 = 0
     priv eos: bool = false
+    priv audio: bool = false
 }
 
 priv fn checksum(page: [u8]) -> u32 {
@@ -73,7 +74,11 @@ priv fn read_page(data: [u8], mut s: Stream, continued: bool) fails { Error } {
     if s.payload > data.len() { fail .Truncated }
     if checksum(data[start..s.payload]) != std.bytes.load_u32_le(page, 22) { fail .BadChecksum }
     s.granule = std.bytes.load_u64_le(page, 6)
-    if (s.last == 0) != (s.granule == std.u64.MAX) { fail .InvalidGranule }
+    // Header continuation pages may use the header position (0) or
+    // Ogg's no-completed-packet sentinel. Audio pages must use the latter.
+    if s.last == 0 {
+        if s.granule != std.u64.MAX && (s.audio || s.granule != 0) { fail .InvalidGranule }
+    } else if s.granule == std.u64.MAX { fail .InvalidGranule }
     s.eos = (flags & 4) != 0
     if s.eos {
         if s.last != s.end { fail .Truncated }

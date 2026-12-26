@@ -56,8 +56,10 @@ priv fn frequency(config: Setup, mut bits: Bits, block: Block, mut state: Synthe
     }
 }
 
-priv fn synthesize(config: Setup, packet: [u8], mut state: Synthesis, mut output: [f32]) -> u64 fails { Error } {
-    let bits = Bits { bytes: packet }
+priv fn synthesize(config: Setup, packet: std.bytes.Bytes, mut state: Synthesis,
+                   mut pending: Vec<f32>) -> u64 fails { Error } {
+    let output = pending.view_of_mut()
+    let bits = Bits { bytes: packet.view_of() }
     let block = audio_header(config, mut bits)?
     frequency(config, mut bits, block, mut state)?
     let n = block.size
@@ -105,11 +107,13 @@ pub struct Decoder {
 pub fn Decoder.open(data: [u8]) -> Decoder fails { Error } {
     let stream = Stream {}
     let config = headers(data, mut stream)?
-    let frames = duration(data, config, stream)?
+    // Reuse the largest packet capacity seen during the timing pass.
+    let packet = std.bytes.Bytes.new()
+    let frames = duration(data, config, stream, mut packet)?
     let id = config.id
     Decoder {
         data, stream, config: move config, state: synthesis(id), frames,
-        packet: std.bytes.Bytes.new(), pending: Vec.filled(id.large / 2 * id.format.channels, 0.0f32)
+        packet: move packet, pending: Vec.filled(id.large / 2 * id.format.channels, 0.0f32)
     }
 }
 
@@ -117,16 +121,10 @@ pub fn Decoder.format(decoder: Decoder) -> baudio.Format { decoder.config.id.for
 
 pub fn Decoder.frames(decoder: Decoder) -> u64 { decoder.frames }
 
-priv fn packet_output(config: Setup, packet: std.bytes.Bytes, mut state: Synthesis,
-                      mut pending: Vec<f32>) -> u64 fails { Error } {
-    let dst = pending.view_of_mut()
-    synthesize(config, packet.view_of(), mut state, mut dst)?
-}
-
 priv fn refill(mut d: Decoder) fails { Error } {
     d.failed = true
     read_packet(d.data, mut d.stream, mut d.packet)?
-    let count = packet_output(d.config, d.packet, mut d.state, mut d.pending)?
+    let count = synthesize(d.config, d.packet, mut d.state, mut d.pending)?
     d.at = 0
     d.available = std.num.min(d.frames - d.position, count)
     d.failed = false

@@ -129,3 +129,24 @@ priv fn fixture(channels: u64, granule: u64) -> Vec<u8> {
     page(mut out, 3, 4, granule, [1, noise.len().to_u8(), 1, 1], audio)
     out.into_vec()
 }
+
+test "sequential lookup 2 vectors accumulate in residue 0 column order" {
+    let w = Writer { bytes: [] }
+    w.put(2, 4)
+    w.put(0, 32)
+    w.put(1 | (788 << 21), 32)
+    w.put(2, 4) // three bits per multiplicand
+    w.put(1, 1)
+    for value in [1u64, 3, 5, 2] { w.put(value, 3) }
+    let bits = Bits { bytes: w.bytes.view_of() }
+    let budget = Budget {}
+    let book = Book { tree: huffman([1, 1])?, dim: 2, values: lookup(mut bits, 2, 2, mut budget)? }
+    assert book.values == [1.0, 4.0, 5.0, 7.0]
+    let r = Residue { kind: 0, start: 0, end: 4, size: 4, classes: 1, classifier: 0, stages: [] }
+    let packet: [u8; 1] = [2]
+    let codes = Bits { bytes: packet }
+    let storage = Vec.filled(8, 0.0f32)
+    let dst = storage.view_of_mut()
+    partition(r, book, mut codes, mut dst, 1, 2)?
+    assert storage == [0.0, 1.0, 0.0, 5.0, 0.0, 4.0, 0.0, 7.0]
+}

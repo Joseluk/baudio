@@ -81,6 +81,7 @@ priv fn headers(data: [u8], mut s: Stream) -> Setup fails { Error } {
     comments(packet)?
     read_packet(data, mut s, mut packet)?
     if s.lace != s.end || s.granule != 0 { fail .InvalidHeader }
+    s.audio = true
     setup(id, packet)?
 }
 
@@ -106,9 +107,8 @@ priv fn audio_header(config: Setup, mut bits: Bits) -> Block fails { Error } {
 
 // Count center-to-center advances before trusting a granule for allocation.
 // This profile starts at zero and permits trimming only the final advance.
-priv fn duration(data: [u8], config: Setup, start: Stream) -> u64 fails { Error } {
+priv fn duration(data: [u8], config: Setup, start: Stream, mut packet: std.bytes.Bytes) -> u64 fails { Error } {
     let s = start
-    let packet = std.bytes.Bytes.new()
     let previous = Block {}
     let total = 0u64
     while true {

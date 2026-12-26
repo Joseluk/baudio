@@ -40,13 +40,8 @@ test "decode mono and coupled stereo noise with exact final trimming and sample 
     }
 }
 
-test "arbitrary stereo reads cross both window transitions and preserve the tail" {
-    let data = fixture(2, 113)
-    let decoder = Decoder.open(data)?
-    assert decoder.frames() == 113 && decoder.format().channels == 2
-    let clip = decode(data, std.u64.MAX)?
-    let storage = Vec.filled(260, 5.0f32)
-    let dst = storage.view_of_mut()
+@budget(max_heap_allocs: 0)
+priv fn partitioned(mut decoder: Decoder, mut dst: [f32]) fails { Error } {
     assert (try decoder.read_into(mut dst[..1])) is .Err(.PartialFrame)
     let at = 0u64
     for n in [0u64, 1, 17, 15, 2, 41, 54] {
@@ -56,6 +51,16 @@ test "arbitrary stereo reads cross both window transitions and preserve the tail
     }
     assert at == 113
     assert decoder.read_into(mut dst)? == 0
+}
+
+test "arbitrary stereo reads cross both window transitions and preserve the tail" {
+    let data = fixture(2, 113)
+    let decoder = Decoder.open(data)?
+    assert decoder.frames() == 113 && decoder.format().channels == 2
+    let clip = decode(data, std.u64.MAX)?
+    let storage = Vec.filled(260, 5.0f32)
+    let dst = storage.view_of_mut()
+    partitioned(mut decoder, mut dst)?
     for i in 0..226 { assert dst[i] == clip.samples()[i] }
     for i in 226..260 { assert dst[i] == 5.0 }
 }
@@ -94,6 +99,9 @@ test "reject invalid channels, block sizes, comment lengths, page flags and tran
     assert (try decode(data, 512)) is .Err(.InvalidHeader)
     data[56] = 0x76
     repair(mut data, 0, 58)
+    data.put_u64_le(58 + 6, 0)
+    repair(mut data, 58, 341)
+    assert decode(data, 512)?.frames() == 113
     data.put_u32_le(58 + 28 + 7, std.u32.MAX)
     repair(mut data, 58, 341)
     assert (try decode(data, 512)) is .Err(.Truncated)
@@ -106,4 +114,45 @@ test "reject invalid channels, block sizes, comment lengths, page flags and tran
     transition[end - 2] = 6
     repair(mut transition, page_start, end)
     assert (try decode(transition, 512)) is .Err(.InvalidPacket)
+}
+
+test "a truncated floor poisons further reads even if the entire last advance is trimmed" {
+    let data = fixture(1, 80)
+    let end = data.len()
+    let start = end - 34 - noise_packet(1).len()
+    data[end - 1] = 4
+    repair(mut data, start, end)
+    let decoder = Decoder.open(data)?
+    let storage = Vec.filled(80, 0.0f32)
+    let dst = storage.view_of_mut()
+    assert (try decoder.read_into(mut dst)) is .Err(.Truncated)
+    assert (try decoder.read_into(mut dst)) is .Err(.InvalidPacket)
+    assert (try decode(data, 320)) is .Err(.Truncated)
+}
+
+test "single bit changes behind valid checksums stay within budget or fail cleanly" {
+    let data = fixture(2, 113)
+    let end = data.len()
+    let audio = end - 34 - noise_packet(2).len()
+    let accepted = 0u64
+    for i in 0..end {
+        let start = if i < 58 { 0u64 } else if i < 341 { 58u64 } else if i < audio { 341u64 } else { audio }
+        let stop = if i < 58 { 58u64 } else if i < 341 { 341u64 } else if i < audio { audio } else { end }
+        if i >= start + 22 && i < start + 26 { continue }
+        // Skip the repeated bytes in the vendor string.
+        if i >= 97 && i < 336 { continue }
+        let old = data[i]
+        for j in 0..8 {
+            data[i] = old ^ (1u8 << j.to_u8())
+            repair(mut data, start, stop)
+            if (try decode(data, 1024)) is .Ok(clip) {
+                assert clip.frames() > 0 && clip.samples().len() <= 256
+                for sample in clip.samples() { assert sample.is_finite() }
+                accepted += 1
+            }
+        }
+        data[i] = old
+        repair(mut data, start, stop)
+    }
+    assert accepted > 0 && accepted < 1000
 }
