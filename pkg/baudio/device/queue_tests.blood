@@ -1,0 +1,69 @@
+namespace baudio.device
+
+test "a push endpoint consumes only the prefix it accepted, including across wrap" {
+    let queue = Queue.new(.{ channels: 1 }, 4)?
+    assert queue.capacity() == 4 && queue.free() == 4 && queue.len() == 0
+    let a: Vec<f32> = [0.25, 0.5, 0.75]
+    let b: Vec<f32> = [1.0, -0.5, -0.75, -1.0]
+    assert queue.write(a.view_of())? == 3
+    assert queue.peek(1)[0] == 0.25
+    queue.consume(2)?
+    assert queue.write(b.view_of())? == 3
+    assert queue.write(a.view_of())? == 0
+    assert queue.peek(4).to_vec() == [0.75, 1.0]
+    assert (try queue.consume(5)) is .Err(.OutOfRange)
+    assert queue.len() == 4 && queue.free() == 0
+    queue.consume(2)?
+    assert queue.peek(4).to_vec() == [-0.5, -0.75]
+    queue.clear()
+    assert queue.peek(4).len() == 0 && queue.free() == 4
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn callback(mut q: Queue, mut mix: baudio.Mixer, mut out: [f32]) fails { Error, baudio.Error } {
+    let _ = q.render(mut mix, 10)?
+    let _ = q.read(mut out)?
+}
+
+test "partial device writes preserve source time and pull underruns clear both channels" {
+    let mixer = baudio.Mixer.new(.{}, 1)?
+    let clip = mixer.add(baudio.Clip.new(.{}, [1.0, -1.0, 0.25, -0.25, 0.5, -0.5])?)?
+    let voice = mixer.play(clip, .{ looping: true })?
+    let q = Queue.new(.{}, 3)?
+    assert q.render(mut mixer, 2)? == 2
+    assert q.render(mut mixer, 20)? == 1
+    assert q.render(mut mixer, 3)? == 0 && mixer.position(voice)? == 0
+    q.consume(2)?
+    let output = Vec.filled(10, 4.0f32)
+    let dst = output.view_of_mut()
+    callback(mut q, mut mixer, mut dst)?
+    assert output == [0.5, -0.5, 1.0, -1.0, 0.25, -0.25, 0.0, 0.0, 0.0, 0.0]
+    assert q.underrun_frames() == 2 && mixer.position(voice)? == 2
+    assert q.len() == 0
+}
+
+test "invalid lengths and mismatched formats do not mutate a queue" {
+    let invalid = try { let _ = Queue.new(.{}, std.u64.MAX)?; false }
+        catch { Error.InvalidCapacity => true, _ => ? }
+    assert invalid
+    let q = Queue.new(.{}, 8)?
+    let mixer = baudio.Mixer.new(.{ channels: 1 }, 2)?
+    let mismatch = try { let _ = q.render(mut mixer, 1)?; false }
+        catch { Error.FormatMismatch => true, _ => ? }
+    assert mismatch
+    let output: Vec<f32> = [1.0]
+    assert (try q.write(output.view_of())) is .Err(.PartialFrame)
+    let dst = output.view_of_mut()
+    assert (try q.read(mut dst)) is .Err(.PartialFrame)
+    assert output[0] == 1.0 && q.underrun_frames() == 0 && q.len() == 0
+}
+
+test "planar handoff selects the requested channel without allocating" {
+    let stereo: Vec<f32> = [1.0, -1.0, 0.125, -0.25]
+    let plane = Vec.filled(2, 0.0f32)
+    let samples = plane.view_of_mut()
+    copy_channel(mut samples, stereo.view_of(), .{}, 1)?
+    let invalid = try { copy_channel(mut samples, stereo.view_of(), .{}, 2)?; false }
+        catch { Error.OutOfRange => true, _ => ? }
+    assert invalid && plane == [-1.0, -0.25]
+}
