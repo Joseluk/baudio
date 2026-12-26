@@ -48,6 +48,7 @@ priv fn load(mut session: Session, move clip: baudio.Clip) -> u32 {
 pub fn add_f32(handle: u64, channels: u32, rate: u32, samples: [f32]) -> u32 {
     std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
         let format = baudio.Format { channels: channels.to_u64(), sample_rate: rate }
+        if samples.len() > 67108864 || (try format.frames(samples.len())) is .Err(_) { return 0 }
         let .Ok(clip) = try baudio.Clip.new(format, samples.to_vec()) else { return 0 }
         load(mut session, move clip)
     } ?? 0
@@ -57,8 +58,28 @@ pub fn add_f32(handle: u64, channels: u32, rate: u32, samples: [f32]) -> u32 {
 pub fn add_wav(handle: u64, bytes: [u8], max_bytes: u32) -> u32 {
     std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
         let .Ok(wav) = try baudio.Wav.parse(bytes) else { return 0 }
-        let .Ok(clip) = try wav.decode(max_bytes.to_u64()) else { return 0 }
+        let .Ok(clip) = try wav.decode(std.num.min(max_bytes.to_u64(), 268435456)) else { return 0 }
         load(mut session, move clip)
+    } ?? 0
+}
+
+/// Detect and load WAV, FLAC, MP3 or Ogg Vorbis outside the render callback.
+@export("baudio_add_encoded")
+pub fn add_encoded(handle: u64, bytes: [u8], max_bytes: u32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        let limit = std.num.min(max_bytes.to_u64(), 268435456)
+        let .Ok(clip) = try baudio.files.decode(bytes, limit) else { return 0 }
+        load(mut session, move clip)
+    } ?? 0
+}
+
+/// Retire the host ID permanently. A playing or paused clip must be stopped first.
+@export("baudio_remove")
+pub fn remove(handle: u64, clip: u32) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        if clip == 0 || clip.to_u64() > session.clips.len() { return 0 }
+        let id = session.clips[clip.to_u64() - 1]
+        flag((try session.mixer.remove(id)) is .Ok(_))
     } ?? 0
 }
 
@@ -85,38 +106,6 @@ pub fn play(handle: u64, slot: u32, clip: u32, volume: f32, pan: f32, pitch: f32
 @export("baudio_active")
 pub fn is_active(handle: u64, slot: u32) -> u32 {
     std.hot.try_with_box<Session, u32>(handle) { session => flag(active(session, slot).is_some()) } ?? 0
-}
-
-@export("baudio_stop")
-pub fn stop(handle: u64, slot: u32) -> u32 {
-    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
-        let .Some(id) = active(session, slot) else { return 0 }
-        flag((try session.mixer.stop(id)) is .Ok(_))
-    } ?? 0
-}
-
-@export("baudio_fade")
-pub fn fade(handle: u64, slot: u32, end: f32, frames: u32) -> u32 {
-    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
-        let .Some(id) = active(session, slot) else { return 0 }
-        flag((try session.mixer.fade_to(id, end, frames)) is .Ok(_))
-    } ?? 0
-}
-
-@export("baudio_place")
-pub fn place(handle: u64, slot: u32, x: f32, y: f32, z: f32, frames: u32) -> u32 {
-    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
-        let .Some(id) = active(session, slot) else { return 0 }
-        flag((try session.mixer.place(id, .{ position: .{ x, y, z } }, frames)) is .Ok(_))
-    } ?? 0
-}
-
-@export("baudio_fade_out")
-pub fn fade_out(handle: u64, slot: u32, frames: u32) -> u32 {
-    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
-        let .Some(id) = active(session, slot) else { return 0 }
-        flag((try session.mixer.fade_out(id, frames)) is .Ok(_))
-    } ?? 0
 }
 
 @export("baudio_listener")

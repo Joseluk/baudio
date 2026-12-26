@@ -22,7 +22,8 @@ Without an NDK, `python tools/check_android.py` exercises the portable core with
 backend and `ld.lld`. It compiles the offline sample driver to Android LLVM IR, builds every
 shard and combines them into a relocatable ARM64 object. It checks the ELF header and mixer
 symbol. The SDK link and playback on physical mobile devices are separate checks. The CI
-workflow includes Android and iOS link steps. A successful cross-build cannot establish callback
+workflow includes [Android and iOS link steps](https://github.com/Joseluk/baudio/actions/runs/52025458880).
+A successful cross-build cannot establish callback
 timing, session interruption behavior or speaker routing on a device.
 
 ## Callback contract

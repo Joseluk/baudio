@@ -65,3 +65,6 @@ python tools/check_files.py --candidate target/file-check
 Use `target/file-check.exe` on Windows. The same script accepts a WASI executable with
 the `.wasm` extension, built using `--target wasm32-wasip1`. Its input consists only of
 synthetic impulses and seeded noise created at run time.
+Add `--library target/baudio.so` (or `target/baudio.dll` on Windows) and
+`--module target/baudio.wasm` to check the [native and WebAssembly bridge](web.md)
+against the dry samples. These checks also reject a decoded byte budget one byte too small.

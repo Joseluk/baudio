@@ -1,0 +1,94 @@
+/// Slot-based host controls. Reject stale or inactive slots before touching the mixer.
+namespace baudio.bridge
+
+@derive(Copy)
+priv enum Change {
+    Stop
+    Pause(bool)
+    Virtual(bool)
+    Loop(bool)
+    Volume(f32)
+    Pitch(f32)
+    Pan { value: f32, mode: baudio.PanMode }
+    Seek(u64)
+    Fade { end: f32, frames: u32 }
+    Release(u32)
+    Place { position: baudio.Vec3, frames: u32 }
+    Unplace
+}
+
+priv fn apply(mut mixer: baudio.Mixer, voice: baudio.VoiceId, change: Change) fails { baudio.Error } {
+    match change {
+        .Stop => mixer.stop(voice)?,
+        .Pause(value) => mixer.set_paused(voice, value)?,
+        .Virtual(value) => mixer.set_virtual(voice, value)?,
+        .Loop(value) => mixer.set_looping(voice, value)?,
+        .Volume(value) => mixer.set_volume(voice, value)?,
+        .Pitch(value) => mixer.set_pitch(voice, value)?,
+        .Pan { value, mode } => mixer.set_pan(voice, value, mode)?,
+        .Seek(frame) => mixer.seek(voice, frame)?,
+        .Fade { end, frames } => mixer.fade_to(voice, end, frames)?,
+        .Release(frames) => mixer.fade_out(voice, frames)?,
+        .Place { position, frames } => mixer.place(voice, .{ position }, frames)?,
+        .Unplace => mixer.unplace(voice)?
+    }
+}
+
+priv fn update(handle: u64, slot: u32, change: Change) -> u32 {
+    std.hot.try_with_box_mut<Session, u32>(handle) { mut session =>
+        let .Some(id) = active(session, slot) else { return 0 }
+        flag((try apply(mut session.mixer, id, change)) is .Ok(_))
+    } ?? 0
+}
+
+@export("baudio_stop")
+pub fn stop(handle: u64, slot: u32) -> u32 { update(handle, slot, .Stop) }
+
+@export("baudio_set_paused")
+pub fn set_paused(handle: u64, slot: u32, value: u32) -> u32 {
+    if value > 1 { return 0 }
+    update(handle, slot, .Pause(value != 0))
+}
+
+@export("baudio_set_virtual")
+pub fn set_virtual(handle: u64, slot: u32, value: u32) -> u32 {
+    if value > 1 { return 0 }
+    update(handle, slot, .Virtual(value != 0))
+}
+
+@export("baudio_set_looping")
+pub fn set_looping(handle: u64, slot: u32, value: u32) -> u32 {
+    if value > 1 { return 0 }
+    update(handle, slot, .Loop(value != 0))
+}
+
+@export("baudio_set_volume")
+pub fn set_volume(handle: u64, slot: u32, value: f32) -> u32 { update(handle, slot, .Volume(value)) }
+
+@export("baudio_set_pitch")
+pub fn set_pitch(handle: u64, slot: u32, value: f32) -> u32 { update(handle, slot, .Pitch(value)) }
+
+@export("baudio_set_pan")
+pub fn set_pan(handle: u64, slot: u32, value: f32, transfer: u32) -> u32 {
+    if transfer > 1 { return 0 }
+    update(handle, slot, .Pan { value, mode: if transfer == 0 { .Balance } else { .Pan } })
+}
+
+@export("baudio_seek")
+pub fn seek(handle: u64, slot: u32, frame: u64) -> u32 { update(handle, slot, .Seek(frame)) }
+
+@export("baudio_fade")
+pub fn fade(handle: u64, slot: u32, end: f32, frames: u32) -> u32 {
+    update(handle, slot, .Fade { end, frames })
+}
+
+@export("baudio_fade_out")
+pub fn fade_out(handle: u64, slot: u32, frames: u32) -> u32 { update(handle, slot, .Release(frames)) }
+
+@export("baudio_place")
+pub fn place(handle: u64, slot: u32, x: f32, y: f32, z: f32, frames: u32) -> u32 {
+    update(handle, slot, .Place { position: .{ x, y, z }, frames })
+}
+
+@export("baudio_unplace")
+pub fn unplace(handle: u64, slot: u32) -> u32 { update(handle, slot, .Unplace) }

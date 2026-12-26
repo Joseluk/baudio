@@ -20,12 +20,22 @@ def bindings(path):
         "baudio_open_shared": (u64, u32, u32, u32),
         "baudio_add_f32": (u32, u64, u32, u32, c.POINTER(f32), size),
         "baudio_add_wav": (u32, u64, c.c_char_p, size, u32),
+        "baudio_add_encoded": (u32, u64, c.c_char_p, size, u32),
+        "baudio_remove": (u32, u64, u32),
         "baudio_play": (u32, u64, u32, u32, f32, f32, f32, u32, u32),
         "baudio_active": (u32, u64, u32),
         "baudio_stop": (u32, u64, u32),
         "baudio_fade": (u32, u64, u32, f32, u32),
         "baudio_fade_out": (u32, u64, u32, u32),
         "baudio_place": (u32, u64, u32, f32, f32, f32, u32),
+        "baudio_unplace": (u32, u64, u32),
+        "baudio_set_volume": (u32, u64, u32, f32),
+        "baudio_set_pan": (u32, u64, u32, f32, u32),
+        "baudio_set_pitch": (u32, u64, u32, f32),
+        "baudio_set_looping": (u32, u64, u32, u32),
+        "baudio_set_paused": (u32, u64, u32, u32),
+        "baudio_set_virtual": (u32, u64, u32, u32),
+        "baudio_seek": (u32, u64, u32, u64),
         "baudio_listener": (u32, u64, f32, f32, f32, f32, f32, f32, u32),
         "baudio_render": (u32, u64, c.POINTER(f32), size),
         "baudio_close": (u32, u64),
@@ -103,6 +113,16 @@ def exercise(lib):
         assert lib.baudio_render(handle, output, len(output)) == 1
         assert list(output) == [1, 1] + [0] * 10
         assert lib.baudio_active(handle, 0) == 0
+        assert lib.baudio_add_encoded(handle, data, len(data), 12) == 3
+        assert lib.baudio_play(handle, 0, 3, 1, 0, 1, 0, 0) == 1
+        assert lib.baudio_remove(handle, 3) == 0
+        assert lib.baudio_set_volume(handle, 0, 0.5) == 1
+        assert lib.baudio_set_pitch(handle, 0, 0.5) == 1
+        assert lib.baudio_set_pan(handle, 0, 1, 0) == 1
+        assert lib.baudio_seek(handle, 0, 2) == 1
+        assert lib.baudio_render(handle, output, len(output)) == 1
+        assert list(output) == [0, 0.25, 0, 0.25] + [0] * 8
+        assert lib.baudio_remove(handle, 3) == 1
         assert lib.baudio_close(handle) == 1
         assert lib.baudio_close(handle) == 0
         assert lib.baudio_render(handle, output, len(output)) == 0

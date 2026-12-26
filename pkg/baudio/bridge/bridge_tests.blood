@@ -52,3 +52,31 @@ test "a claimed shared session fails closed until its owner restores it" {
     assert render(handle, mut sample) == 1
     assert close(handle) == 1
 }
+
+test "host edits survive block boundaries and removed clip numbers stay invalid" {
+    let h = open(2, 48000, 1)
+    let clip = baudio.Clip.new(.{}, [1.0, -0.5, 0.125, -0.25])?
+    let wav = baudio.encode_wav(clip, .F32)?
+    assert add_encoded(h, wav.view_of(), 15) == 0
+    assert add_encoded(h, wav.view_of(), 16) == 1
+    assert play(h, 0, 1, 1.0, 0.0, 1.0, 0, 0) == 1
+    assert set_paused(h, 0, 1) == 1 && remove(h, 1) == 0
+    let dst: [f32; 2] = [8.0, 8.0]
+    assert render(h, mut dst) == 1 && dst[0] == 0.0 && dst[1] == 0.0
+    assert set_paused(h, 0, 0) == 1 && set_looping(h, 0, 1) == 1
+    assert set_volume(h, 0, 0.5) == 1 && set_pan(h, 0, 1.0, 1) == 1
+    assert set_pitch(h, 0, 2.0) == 1
+    assert render(h, mut dst) == 1 && dst[0] == 0.0 && dst[1] == 0.25
+    assert seek(h, 0, 1) == 1
+    assert render(h, mut dst) == 1 && dst[0] == 0.0 && dst[1] == -0.0625
+    assert set_virtual(h, 0, 1) == 1 && render(h, mut dst) == 1 && dst[1] == 0.0
+    assert set_virtual(h, 0, 0) == 1
+    assert place(h, 0, 0.0, 0.0, 1.0, 0) == 1 && unplace(h, 0) == 1
+    assert set_paused(h, 0, 2) == 0 && set_pitch(h, 0, 0.0) == 0
+    assert set_looping(h, 0, 2) == 0 && set_virtual(h, 0, 2) == 0
+    assert set_pan(h, 0, 0.5, 2) == 0 && seek(h, 0, 2) == 0
+    assert fade_out(h, 0, 0) == 1 && remove(h, 1) == 1
+    assert add_f32(h, 1, 48000, [0.0]) == 2 && remove(h, 1) == 0
+    assert play(h, 0, 1, 1.0, 0.0, 1.0, 0, 0) == 0
+    assert remove(h, 2) == 1 && close(h) == 1
+}

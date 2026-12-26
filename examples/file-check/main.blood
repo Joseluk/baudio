@@ -9,6 +9,17 @@ pub fn main() needs { std.sys.Stdio }
     let frames = clip.frames()
     let format = decoder.format()
     assert clip.format() == format
+    // Send the dry samples to the native and WebAssembly bridge checks in bounded chunks.
+    std.sys.Stdio.write_out("${decoder.codec()} $frames ${format.channels} ${format.sample_rate}\n")?
+    let raw = std.bytes.Bytes.with_capacity(8192)
+    for sample in clip.samples() {
+        raw.push_u32_le(sample.to_bits())
+        if raw.len() == 8192 {
+            std.sys.Stdio.write_out(raw.view_of())?
+            raw.clear()
+        }
+    }
+    std.sys.Stdio.write_out(raw.view_of())?
     let live = baudio.Mixer.new(format, 1)?
     let reference = baudio.Mixer.new(format, 1)?
     let source = reference.add(move clip)?
@@ -32,5 +43,4 @@ pub fn main() needs { std.sys.Stdio }
     }
     assert decoder.is_finished() && !live.is_active(a) && decoder.position() == frames
     assert live.stream_info(stream)?.underrun_frames == 0
-    std.sys.Stdio.write_out("${decoder.codec()} $frames ${format.channels} ${format.sample_rate}\n")?
 }

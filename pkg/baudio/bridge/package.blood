@@ -2,7 +2,7 @@
 Package {
     name: "baudio.bridge"
     src: "."
-    deps: [Dep { name: "baudio" }]
+    deps: [Dep { name: "baudio" }, Dep { name: "baudio.files" }]
     caps: []
     ffi: Ffi { symbols: ["baudio_*"] }
 }

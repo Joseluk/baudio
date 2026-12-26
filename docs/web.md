@@ -2,7 +2,8 @@
 
 The optional `baudio.bridge` package exports a small stateful API for native hosts and freestanding
 WebAssembly. It links the same mixer, with no platform or device imports. By default a handle belongs
-to the thread that opened it. Load clips before rendering. The bridge owns copies until close.
+to the thread that opened it. Load clips before rendering. The bridge owns copies until removal
+or close.
 
 ## Build and test
 
@@ -48,6 +49,12 @@ node.port.postMessage({ op: "play", slot: 0, clip: 1, volume: 0.1 })
 ```
 
 Clip numbers start at 1 in the order supplied. The worklet accepts mono or stereo clips.
+Supply `{ samples, channels, rate }` with an interleaved Float32Array, or
+`{ bytes, maxBytes }` with a Uint8Array containing WAV, FLAC, MP3 or Ogg Vorbis and a
+decoded float byte limit. Both forms copy during setup. Encoded clips decode synchronously,
+so prepare the node before starting audio. For long clips, prefer predecoded PCM or a
+separate producer. The worklet never decodes inside `process`.
+
 An optional `initial` array of commands in `processorOptions` runs before frame zero.
 Voice slots start at 0. A live slot must finish
 or receive `stop` before reuse. `play` also accepts `pan`, `pitch`, `looping` and `delay`.
@@ -57,6 +64,14 @@ Both spatial commands accept the same duration for gain smoothing. `fadeOut` fad
 over `frames` and frees its slot. Stop processing with
 `{ op: "close" }` and disconnect the node. Rejected controls return a message with `rejected`
 and `slot`. The bridge does not fetch files, prompt for microphone access or connect to a destination.
+
+| Message `op` | Additional fields | Effect on the selected slot |
+|---|---|---|
+| `volume`, `pitch` | numeric `value` | Change the gain or playback ratio |
+| `pan` | numeric `value`, optional boolean `transfer` | Balance channels, or move content across when `transfer` is true |
+| `paused`, `virtual`, `looping` | boolean `value` | Freeze, advance silently, or repeat |
+| `seek` | integer `frame` | Jump to a source frame |
+| `unplace` | none | Restore the nonspatial voice |
 
 The processor reserves an interleaved buffer at setup. Each
 [render quantum](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletProcessor/process)
@@ -77,9 +92,18 @@ thread during setup, check `blood_last_trap_code()` immediately after an unexpec
 call `blood_thread_leave()` after closing handles. The generated header describes the ABI.
 
 `baudio_open` returns an opaque nonzero 64-bit handle, represented as a BigInt in JavaScript.
-`baudio_add_f32` takes interleaved float samples and `baudio_add_wav` takes WAV bytes plus a
-limit for the decoded float buffer. Both return a one-based clip number or zero on error.
-One session can hold up to 65,536 clips.
+`baudio_add_f32` takes interleaved float samples. `baudio_add_wav` takes WAV bytes plus a
+limit for the decoded float buffer. `baudio_add_encoded` has the same signature and supports
+[all four decoders](files.md). Each returns a one-based clip number or zero on error.
+Bridge loads are capped at 256 MiB of float payload per clip and 65,536 clip numbers over the
+session's lifetime. `baudio_remove` releases an unused clip. A removed number stays invalid.
+Keep loads and removals outside playback callbacks.
+
+`baudio_set_volume`, `baudio_set_pan`, `baudio_set_pitch`, `baudio_set_paused`,
+`baudio_set_virtual`, `baudio_set_looping`, `baudio_seek` and `baudio_unplace` edit a live
+voice by slot. Boolean flags are 0 or 1. `baudio_fade` keeps the voice alive.
+`baudio_fade_out` retires it. For the precise argument order, use the generated header.
+
 `baudio_render` writes interleaved floats. All slice lengths count elements. Supply valid, aligned,
 non-overlapping host storage for every pointer and length. A rejected render clears the slice.
 

@@ -80,7 +80,8 @@ Experimental. The public API can change.
   and [Core Audio](docs/coreaudio.md) are optional. Device code stays outside the mixer.
   The macOS playback path still needs a native device test.
 - The [host bridge](docs/web.md) exports a native shared library or a standalone WebAssembly
-  module with a stereo AudioWorklet processor. [Mobile hosts](docs/mobile.md) supply the device callback.
+  module with a stereo AudioWorklet processor. It loads PCM and all four file formats.
+  [Mobile hosts](docs/mobile.md) supply the device callback.
 
 ## Check the samples
 

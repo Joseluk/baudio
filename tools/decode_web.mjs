@@ -1,0 +1,30 @@
+// Decode and render the synthetic stream piped in by check_files.py.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+
+const [, , path, channels, frames] = process.argv;
+const module = await WebAssembly.compile(await readFile(path));
+assert.deepEqual(WebAssembly.Module.imports(module), []);
+const api = new WebAssembly.Instance(module, {}).exports;
+api.__wasm_call_ctors?.();
+const data = readFileSync(0);
+const bytes = Number(channels) * Number(frames) * 4;
+const handle = api.baudio_open(Number(channels), 48000, 1);
+assert.ok(handle);
+const ptr = api.blood_alloc(data.length, 16) >>> 0;
+assert.ok(ptr);
+new Uint8Array(api.memory.buffer, ptr, data.length).set(data);
+assert.equal(api.baudio_add_encoded(handle, ptr, data.length, bytes - 1), 0);
+const id = api.baudio_add_encoded(handle, ptr, data.length, bytes);
+api.blood_free(ptr, data.length);
+assert.equal(id, 1);
+assert.equal(api.baudio_play(handle, 0, id, 1, 0, 1, 0, 0), 1);
+const out = api.blood_alloc(bytes, 16) >>> 0;
+assert.ok(out);
+assert.equal(api.baudio_render(handle, out, bytes / 4), 1);
+assert.equal(api.baudio_active(handle, 0), 0);
+process.stdout.write(Buffer.from(new Uint8Array(api.memory.buffer, out, bytes)));
+api.blood_free(out, bytes);
+assert.equal(api.baudio_remove(handle, id), 1);
+assert.equal(api.baudio_close(handle), 1);

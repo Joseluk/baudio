@@ -44,7 +44,13 @@ globalThis.registerProcessor = (name, cls) => {
 await import("../web/baudio-worklet.mjs");
 const player = new Processor({ processorOptions: {
     module, voices: 2, maxFrames: 256,
-    clips: [{ samples: Float32Array.of(1, 0, -0.5), channels: 1, rate: 48000 }],
+    clips: [
+        { samples: Float32Array.of(1, 0, -0.5), channels: 1, rate: 48000 },
+        { bytes: Uint8Array.of(
+            82, 73, 70, 70, 40, 0, 0, 0, 87, 65, 86, 69, 102, 109, 116, 32, 16, 0, 0, 0,
+            1, 0, 1, 0, 128, 187, 0, 0, 0, 119, 1, 0, 2, 0, 16, 0, 100, 97, 116, 97,
+            4, 0, 0, 0, 0, 128, 0, 64), maxBytes: 8 },
+    ],
 } });
 const send = data => player.port.onmessage({ data });
 const pull = frames => {
@@ -69,12 +75,28 @@ send({ op: "fadeOut", slot: 0, frames: 2 });
 assert.deepEqual(pull(4), [[1, 0, 0, 0], [1, 0, 0, 0]]);
 send({ op: "play", slot: 0, clip: 1 });
 assert.deepEqual(pull(3), [[1, 0, -0.5], [1, 0, -0.5]]);
+send({ op: "play", clip: 2 });
+send({ op: "paused", value: true });
+assert.deepEqual(pull(1), [[0], [0]]);
+send({ op: "paused", value: false });
+send({ op: "volume", value: 0.5 });
+send({ op: "pan", value: -1 });
+send({ op: "pitch", value: 0.5 });
+send({ op: "looping", value: true });
+send({ op: "seek", frame: 1 });
+send({ op: "place", x: 2 });
+send({ op: "unplace" });
+assert.deepEqual(pull(2), [[0.25, -0.125], [0, 0]]);
+send({ op: "virtual", value: true });
+assert.deepEqual(pull(3), [[0, 0, 0], [0, 0, 0]]);
+send({ op: "stop" });
 const memory = player.api.memory.buffer;
 for (let i = 0; i < 128; ++i) assert.ok(pull(128).every(plane => plane.every(x => x === 0)));
 assert.equal(memory, player.api.memory.buffer);
 assert.deepEqual(rejected, []);
 send({ op: "play", slot: 99, clip: 1 });
-assert.deepEqual(rejected, [{ rejected: "play", slot: 99 }]);
+send({ op: "play", slot: 2 ** 32, clip: 1 });
+assert.deepEqual(rejected, [{ rejected: "play", slot: 99 }, { rejected: "play", slot: 2 ** 32 }]);
 send({ op: "close" });
 assert.equal(player.process([], []), false);
 console.log("Freestanding WebAssembly and AudioWorklet callback checks passed.");

@@ -77,13 +77,9 @@ They cover the [stream description](https://developer.apple.com/documentation/co
 [buffer layout](https://developer.apple.com/documentation/audiotoolbox/audioqueuebuffer),
 mono wraparound, stereo ordering, clipping, silence, backpressure, retries and cleanup.
 
-Initial verification used Blood 0.0.23 on Windows. A local stub exercised the
-native call path with a simulated allocation failure, enqueue and start retries,
-buffer callbacks and synchronous disposal. Blood also emitted LLVM IR for the
-probe with `--target aarch64-apple-darwin`. Clang 19 compiled the adapter into
-an ARM64 Mach-O object. Its optimized callback checks up to three slots without
-calling any functions. Apple framework linkage, callback delivery and playback
-still need validation on macOS.
+The [macOS CI job](https://github.com/Joseluk/baudio/actions/runs/52025458880/job/160859292898)
+ran the device-free tests and linked the probe against Apple frameworks with Blood 0.0.23.
+The job never starts a device. Native callback delivery and playback still need a device test.
 
 On a Mac, `blood run --release coreaudio_probe.main` explicitly opens the default
 output. It submits 4,096 silent frames in eight buffers of 512, requiring reuse
