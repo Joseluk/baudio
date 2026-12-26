@@ -1,0 +1,129 @@
+namespace baudio.mp3
+
+priv fn put(mut data: [u8], at: u64, width: u64, value: u64) {
+    for i in 0..width {
+        let mask = 128u8 >> ((at + i) % 8).to_u8()
+        let byte = (at + i) / 8
+        if value & (1u64 << (width - i - 1)) != 0 {
+            data[byte] = data[byte] | mask
+        } else {
+            data[byte] = data[byte] & (255 - mask)
+        }
+    }
+}
+
+// One spectral impulse (+1, 0), Huffman book 1 code 01 and one sign.
+priv fn impulse(short: bool) -> Vec<u8> {
+    let frame = silent_frame()
+    let data = frame.view_of_mut()
+    put(mut data, 50, 12, 3)
+    put(mut data, 62, 9, 1)
+    put(mut data, 71, 8, 202)
+    if short {
+        put(mut data, 83, 4, 12)
+        put(mut data, 87, 5, 1)
+    } else {
+        put(mut data, 84, 5, 1)
+    }
+    put(mut data, 168, 3, 2)
+    move frame
+}
+
+priv fn two_frames(first: [u8], second: [u8]) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(first)
+    bytes.push_bytes(second)
+    bytes.into_vec()
+}
+
+test "long and short spectral impulses match mp3float through overlap and synthesis" {
+    // Reference samples from FFmpeg mp3float with a second silent frame.
+    let long = decode(two_frames(impulse(false), silent_frame()), 9216)?
+    let short = decode(two_frames(impulse(true), silent_frame()), 9216)?
+    assert long.frames() == 2304 && long.format().channels == 1
+    assert (long.samples()[255] - 0.01861952).abs() < 0.000002
+    assert (long.samples()[800] + 0.18660425).abs() < 0.000002
+    assert (long.samples()[1200] + 0.09541178).abs() < 0.000002
+    assert (short.samples()[383] - 0.00350743).abs() < 0.000002
+    assert (short.samples()[576] + 0.15340561).abs() < 0.000002
+    assert (short.samples()[800] - 0.01098754).abs() < 0.000002
+    assert short.samples()[1200] == 0.0
+}
+
+test "reservoir crosses a frame boundary without reusing consumed bytes" {
+    let lead = silent_frame()
+    let next = impulse(false)
+    lead[416] = next[21]
+    next[21] = 0
+    next[5] = 128
+    let bytes = two_frames(lead, next)
+    let clip = decode(bytes, 9216)?
+    for x in clip.samples()[..1152] { assert x == 0.0 }
+    assert (clip.samples()[1952] + 0.18660425).abs() < 0.000002
+    assert (try decode(next, 4608)) is .Err(.InvalidReservoir)
+    next[4] = 198
+    // main_data_begin = 397, one byte beyond the entire first payload.
+    assert (try decode(two_frames(lead, next), 9216)) is .Err(.InvalidReservoir)
+    next[5] = 0
+    assert (try decode(two_frames(impulse(false), next), 9216)) is .Err(.InvalidReservoir)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn read_blocks(mut reader: Decoder, mut dst: [f32]) fails { Error } {
+    assert reader.read_into(mut dst[..0])? == 0
+    assert reader.read_into(mut dst[..1])? == 1
+    assert reader.read_into(mut dst[1..345])? == 344
+    assert reader.read_into(mut dst[345..])? == 683
+    assert reader.read_into(mut dst)? == 0
+}
+
+test "trimming is sample exact across blocks and a clip budget counts only returned floats" {
+    let frame = impulse(false)
+    let tagged_bytes = tagged(frame)
+    assert (try decode(tagged_bytes, 4111)) is .Err(.TooLarge)
+    let clip = decode(tagged_bytes, 4112)?
+    let raw = decode(two_frames(frame, frame), std.u64.MAX)?
+    let reader = Decoder.new(tagged_bytes)?
+    let storage = Vec.filled(1030, 3.0f32)
+    let dst = storage.view_of_mut()
+    read_blocks(mut reader, mut dst)?
+    for i in 0..1028 {
+        assert clip.samples()[i] == raw.samples()[1105 + i]
+        assert storage[i] == clip.samples()[i]
+    }
+    assert storage[1028] == 3.0 && storage[1029] == 3.0
+}
+
+test "stereo budget and block alignment count both channels" {
+    let frame = silent_frame()
+    frame[3] = 96
+    assert (try decode(frame, 9215)) is .Err(.TooLarge)
+    let clip = decode(frame, 9216)?
+    assert clip.format().channels == 2 && clip.frames() == 1152
+    for sample in clip.samples() { assert sample == 0.0 }
+    let reader = Decoder.new(frame)?
+    let out: [f32; 3] = [1.0, 1.0, 1.0]
+    assert (try reader.read_into(mut out)) is .Err(.PartialFrame)
+    assert reader.read_into(mut out[..2])? == 1
+    assert out[0] == 0.0 && out[1] == 0.0 && out[2] == 1.0
+}
+
+test "bad side information and short main data fail without advancing to another part" {
+    let frame = impulse(false)
+    let data = frame.view_of_mut()
+    put(mut data, 62, 9, 289)
+    assert (try decode(data, 4608)) is .Err(.InvalidSideInfo)
+    put(mut data, 62, 9, 1)
+    put(mut data, 84, 5, 14)
+    assert (try decode(data, 4608)) is .Err(.InvalidSideInfo)
+    put(mut data, 84, 5, 1)
+    put(mut data, 50, 12, 4095)
+    assert (try decode(data, 4608)) is .Err(.InvalidReservoir)
+    put(mut data, 50, 12, 2)
+    assert (try decode(data, 4608)) is .Err(.InvalidData)
+    put(mut data, 79, 4, 15)
+    let reader = Decoder.new(data)?
+    let out: [f32; 1] = [0.0]
+    assert (try reader.read_into(mut out)) is .Err(.InvalidData)
+    assert (try reader.read_into(mut out)) is .Err(.InvalidData)
+}
