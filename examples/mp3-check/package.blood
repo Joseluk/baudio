@@ -1,0 +1,10 @@
+Package {
+    name: "mp3_check"
+    src: "."
+    entry: "mp3_check.main"
+    deps: [
+        Dep { name: "baudio" }
+        Dep { name: "baudio.mp3" }
+    ]
+    caps: [.Stdio]
+}

@@ -1,0 +1,34 @@
+/// Offline differential test driver for tools/compare_mp3.py.
+namespace mp3_check
+
+@derive(Copy, Eq, Show)
+priv enum Error { Inconsistent }
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError, baudio.mp3.Error, Error } {
+    let input = std.sys.Stdio.read_all_bytes(1048576)?
+    let clip = baudio.mp3.decode(input, 4194304)?
+    let reader = baudio.mp3.Decoder.new(input)?
+    let info = reader.info()
+    if info.format != clip.format() || info.frames != clip.frames() { fail .Inconsistent }
+    let channels = info.format.channels
+    let storage = Vec.filled(257 * channels, 0.0f32)
+    let block = storage.view_of_mut()
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_u32_le(info.format.sample_rate)
+    bytes.push_u32_le(channels.to_u32())
+    bytes.push_u64_le(info.frames)
+    bytes.push_u64_le(info.delay)
+    bytes.push_u64_le(info.padding)
+    let at = 0u64
+    while at < info.frames {
+        let n = reader.read_into(mut block)?
+        if n == 0 || n > info.frames - at { fail .Inconsistent }
+        for i in 0..n * channels {
+            if block[i] != clip.samples()[at * channels + i] { fail .Inconsistent }
+            bytes.push_u32_le(block[i].to_bits())
+        }
+        at += n
+    }
+    if reader.read_into(mut block)? != 0 { fail .Inconsistent }
+    std.sys.Stdio.write_out(bytes)?
+}
