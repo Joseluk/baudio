@@ -1,0 +1,128 @@
+namespace baudio.device.coreaudio
+
+test "Core Audio describes packed interleaved Float32 and bounds setup before sizing buffers" {
+    let stereo = stream_format(.{}, 48000)?
+    assert std.mem.size_of<Stream>() == 40
+    assert stereo.rate == 48000.0 && stereo.id == 0x6c70636d && stereo.flags == 9
+    assert stereo.frame_bytes == 8 && stereo.packet_bytes == 8 && stereo.packet_frames == 1
+    assert stereo.channels == 2 && stereo.bits == 32 && stereo.reserved == 0
+    let mono = stream_format(.{ channels: 1, sample_rate: 8000 }, 1)?
+    assert mono.frame_bytes == 4 && mono.packet_bytes == 4 && mono.rate == 8000.0
+    assert (try stream_format(.{ channels: 0 }, 1)) is .Err(.InvalidFormat)
+    assert (try stream_format(.{ channels: 3 }, 1)) is .Err(.InvalidFormat)
+    assert (try stream_format(.{ sample_rate: 7999 }, 1)) is .Err(.InvalidFormat)
+    assert (try stream_format(.{ sample_rate: 384001 }, 1)) is .Err(.InvalidFormat)
+    assert (try stream_format(.{}, 0)) is .Err(.InvalidBuffer)
+    assert (try stream_format(.{}, std.u64.MAX)) is .Err(.InvalidBuffer)
+}
+
+test "Core Audio returns the exact completed buffer to a vacant slot" {
+    assert std.mem.size_of<Pool>() == 24
+    let pool = Pool { idle: [17, 0, 0] }
+    returned(mut pool, 1, 23)
+    returned(mut pool, 1, 19)
+    assert pool.idle[0] == 17 && pool.idle[1] == 23 && pool.idle[2] == 19
+    provide { std.Unsafe } {
+        provide { Api } { assert !Api.callback().is_null() }
+    }
+}
+
+// One allocation holds the idle list, a mock LP64 AudioQueueBuffer and 4 Float32 samples.
+priv fn mock_buffer() -> u64 needs { std.Unsafe, Api } {
+    let pool = Api.allocate(1, 96)
+    assert pool != 0
+    let buffer = pool + 24
+    std.ffi.MutPtr.from_raw<u64>(pool).write(buffer)
+    std.ffi.MutPtr.from_raw<u32>(buffer).write(16)
+    std.ffi.MutPtr.from_raw<u64>(buffer).write_at(1, pool + 80)
+    pool
+}
+
+test "Core Audio commits only accepted stereo frames and never reuses a busy buffer" {
+    provide { std.Unsafe } {
+        provide { Api } {
+            let pool = mock_buffer()
+            defer Api.free(pool)
+            let slot = std.ffi.MutPtr.from_raw<u64>(pool)
+            let data = std.ffi.Ptr.from_raw<f32>(pool + 80)
+            let size = std.ffi.Ptr.from_raw<u32>(pool + 40)
+            let queue = baudio.device.Queue.new(.{}, 3)?
+            let input: Vec<f32> = [0.25, -0.5, 2.0, std.f32.from_bits(0x7fc00000), -1.5, 0.75]
+            assert queue.write(input.view_of())? == 3
+            let rejected = try submit(pool, 2, mut queue, { _ => -33 })
+            assert rejected is .Err(.Native { stage: .Enqueue, code: -33 })
+            assert queue.len() == 3 && slot.read() == pool + 24
+            assert submit(pool, 2, mut queue, { _ => 0 })? is .Some(2)
+            assert size.read() == 16 && queue.len() == 1 && slot.read() == 0
+            assert data.read() == 0.25 && data.read_at(1) == -0.5
+            assert data.read_at(2) == 1.0 && data.read_at(3) == 0.0
+            assert submit(pool, 2, mut queue, { _ => 5 })? is .None
+            assert queue.len() == 1 && data.read() == 0.25
+            slot.write(pool + 24)
+            assert submit(pool, 2, mut queue, { _ => 0 })? is .Some(1)
+            assert queue.len() == 0 && size.read() == 8
+            assert data.read() == -1.0 && data.read_at(1) == 0.75
+            slot.write(pool + 24)
+            assert submit(pool, 2, mut queue, { _ => 0 })? is .Some(0)
+            assert size.read() == 16
+            for i in 0..4 { assert data.read_at(i) == 0.0 }
+        }
+    }
+}
+
+test "Core Audio keeps wrapped mono spans in order and rejects undersized destinations" {
+    provide { std.Unsafe } {
+        provide { Api } {
+            let pool = mock_buffer()
+            defer Api.free(pool)
+            let slot = std.ffi.MutPtr.from_raw<u64>(pool)
+            let data = std.ffi.Ptr.from_raw<f32>(pool + 80)
+            let queue = baudio.device.Queue.new(.{ channels: 1 }, 3)?
+            let input: Vec<f32> = [0.25, 0.5, 0.75]
+            let _ = queue.write(input.view_of())?
+            queue.consume(2)?
+            assert queue.write(input.view_of())? == 2
+            assert submit(pool, 3, mut queue, { _ => 0 })? is .Some(1)
+            assert data.read() == 0.75
+            slot.write(pool + 24)
+            assert submit(pool, 3, mut queue, { _ => 0 })? is .Some(2)
+            assert data.read() == 0.25 && data.read_at(1) == 0.5
+            slot.write(pool + 24)
+            assert (try submit(pool, 5, mut queue, { _ => 0 })) is .Err(.InvalidBuffer)
+            assert slot.read() == pool + 24 && data.read() == 0.25
+        }
+    }
+}
+
+test "Core Audio tears down partial opens and keeps callback state alive on disposal failure" {
+    let releases = 0u64
+    assert teardown(0, { _ => -1 }, { => releases += 1 }) == 0
+    assert releases == 1
+    let disposed = 0u64
+    assert teardown(7, { h => disposed = h; 0 }, { => releases += 1 }) == 0
+    assert disposed == 7 && releases == 2
+    let status = teardown(9, { h => disposed = h; 42 }, { => releases += 1 })
+    assert (try check(.Dispose, status)) is .Err(.Native { stage: .Dispose, code: 42 })
+    assert disposed == 9 && releases == 2
+}
+
+test "Core Audio checks arguments before platform support and never opens a device on other targets" {
+    provide { std.Unsafe } {
+        provide { Api } {
+            let invalid = try {
+                let output = Output.open(.{}, 0)?
+                Output.close(move output)?
+                false
+            } catch { Error.InvalidBuffer => true, _ => ? }
+            assert invalid
+            if !(std.os.target() is .MacOs) {
+                let unsupported = try {
+                    let output = Output.open(.{}, 512)?
+                    Output.close(move output)?
+                    false
+                } catch { Error.Unsupported => true, _ => ? }
+                assert unsupported
+            }
+        }
+    }
+}

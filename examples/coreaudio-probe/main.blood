@@ -1,0 +1,36 @@
+/// Explicit, silent playback probe. Ordinary tests never open a device.
+namespace coreaudio_probe
+
+priv fn probe() needs { baudio.device.coreaudio.Api, std.Unsafe, std.sys.Stdio, std.sys.Clock }
+    fails { baudio.Error, baudio.device.Error, baudio.device.coreaudio.Error, std.sys.IoError } {
+    let format = baudio.Format {}
+    let mixer = baudio.Mixer.new(format, 1)?
+    let queue = baudio.device.Queue.new(format, 4096)?
+    let output = baudio.device.coreaudio.Output.open(format, 512)?
+    defer baudio.device.coreaudio.Output.close(move output)?
+    let frames = queue.render(mut mixer, queue.capacity())?
+    let sent = 0u64
+    for _ in 0..3 {
+        if output.write(mut queue)? is .Some(n) { sent += n }
+    }
+    output.start()?
+    // More than three buffers requires the run loop to deliver completions.
+    for _ in 0..500 {
+        if sent == frames { break }
+        if output.write(mut queue)? is .Some(n) { sent += n }
+        else { std.sys.Clock.sleep(std.time.millis(2)) }
+    }
+    if sent != frames { fail baudio.device.coreaudio.Error.InvalidBuffer }
+    std.sys.Stdio.write_out("Core Audio accepted $sent silent frames. Closing immediately.\n")?
+}
+
+pub fn main() needs { std.sys.Stdio, std.sys.Clock }
+    fails { baudio.Error, baudio.device.Error, baudio.device.coreaudio.Error, std.sys.IoError } {
+    if std.os.target() is .MacOs {
+        provide { std.Unsafe } {
+            provide { baudio.device.coreaudio.Api } { probe()? }
+        }
+    } else {
+        std.sys.Stdio.write_out("The Core Audio probe runs on macOS.\n")?
+    }
+}
