@@ -10,6 +10,7 @@ Package {
             "snd_pcm_set_params"
             "snd_pcm_writei"
             "snd_pcm_recover"
+            "snd_pcm_drain"
             "snd_pcm_close"
         ]
     }

@@ -27,6 +27,7 @@ priv fn wave_format(format: baudio.Format) -> WaveFormat fails { Error } {
 }
 
 pub linear struct Output {
+    priv _pin: std.Pinned = .{}
     priv format: baudio.Format
     priv client: u64
     priv render: u64

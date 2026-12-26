@@ -1,5 +1,16 @@
 namespace baudio.device.pulse
 
+test "a PulseAudio drain records the server acknowledgement, including failure" {
+    let reply = Reply {}
+    drained(0, 1, mut reply)
+    assert reply.success == 1
+    drained(0, 0, mut reply)
+    assert reply.success == 0
+    provide { std.Unsafe } {
+        provide { Pulse } { assert !Pulse.callback().is_null() }
+    }
+}
+
 test "PulseAudio writable byte counts round down to whole frames before limiting" {
     let mono = baudio.Format { channels: 1 }
     let stereo = baudio.Format {}

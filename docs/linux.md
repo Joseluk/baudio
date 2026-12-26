@@ -10,7 +10,9 @@ and [mixer](mixer.md) have no native dependencies.
 
 Declare dependencies on `baudio`, `baudio.device` and the selected adapter with
 `Dep { name: "baudio.device.alsa", allow_ffi: true }` or the equivalent for PulseAudio.
-Only that adapter needs FFI permission. Both use the little-endian 64-bit Linux ABI.
+Both use the little-endian 64-bit Linux ABI. If you also use PulseAudio draining, declare
+`ffi: Ffi {}` in the host and enclose its `provide` block in `provide { std.Unsafe }`
+as in the [silent example](../examples/linux-output/main.blood).
 Windows and macOS builds exclude the native imports and return `UnsupportedTarget` on open.
 
 ## Feed a queue
@@ -51,10 +53,22 @@ provide { baudio.device.pulse.Pulse } {
   exactly the accepted **frames**. A wrapped queue needs another call. Zero means no
   progress. Yield to the host before retrying. Keep pumping PulseAudio even while the
   queue is empty to dispatch connection and playback events.
-- Use `defer` to close each linear output exactly once. Closing discards buffered data.
+- Use `defer` to close each linear output exactly once. Closing immediately discards buffered data.
   Acceptance measures transfer to the library. It does not confirm audible playback.
   On a terminal error, close the output and decide whether to reuse the pending queue.
-  There is no automatic reconnect, drain, input capture or device enumeration.
+  There is no automatic reconnect, input capture or device enumeration.
+
+## Finish a sound
+
+After submitting the final frames and emptying the host queue, call `out.drain()?` on each
+tick until it returns true. Drain is terminal. A completed drain stays complete and subsequent
+`pump` calls report `Draining`. The host controls the timeout and may abort by closing.
+Open a new output to start another stream. Keep a single endpoint open for continuous mixing.
+
+ALSA retries a nonblocking `snd_pcm_drain` after backpressure or interruption. PulseAudio
+submits one `pa_stream_drain` request and polls the main loop, checking the callback's success
+flag as well as the operation state. It keeps a stable reply address until acknowledgement or
+explicit operation cancellation. Only the PulseAudio drain path needs `std.Unsafe` for this reply.
 
 ## Backend behavior
 
@@ -98,5 +112,7 @@ sh examples/linux-output/null-test.sh target/linux-output
 
 The script starts a private server with a Unix socket and only a null sink. It runs
 the example with that socket, stops its own server and removes its temporary state.
-The example submits 8,192 silent frames each in mono and stereo and checks the queue
-counts, with a five-second timeout per stream.
+The example submits 8,192 silent frames each in mono and stereo, checks the queue
+counts and waits for each drain, with a five-second timeout per stream.
+It then submits a short block on a new stream and closes on the first pending drain
+to exercise cancellation.

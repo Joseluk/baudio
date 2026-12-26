@@ -20,13 +20,19 @@ pub extern service Pcm {
     @target(os: "linux")
     priv fn recover(pcm: Handle, code: i32, silent: i32) -> i32 = "snd_pcm_recover"
     @target(os: "linux")
+    priv fn drain(pcm: Handle) -> i32 = "snd_pcm_drain"
+    @target(os: "linux")
     priv fn close(pcm: Handle) -> i32 = "snd_pcm_close"
 }
 
 pub linear struct Output {
     priv pcm: Handle
     priv format: baudio.Format
+    priv state: State = .Writing
 }
+
+@derive(Copy)
+priv enum State { Writing, Draining, Done }
 
 @derive(Copy, Eq, Show)
 pub enum Error {
@@ -38,6 +44,8 @@ pub enum Error {
     Write(i64)
     Recover(i32)
     InvalidCount
+    Draining
+    Drain(i32)
     Close(i32)
 }
 
@@ -62,6 +70,7 @@ pub fn Output.open(format: baudio.Format, name: std.ffi.CStr) -> Output needs { 
 pub fn Output.pump(mut out: Output, mut queue: baudio.device.Queue, limit: u64) -> u64
     needs { Pcm } fails { Error } {
     if !std.os.linux() { fail .UnsupportedTarget }
+    if !(out.state is .Writing) { fail .Draining }
     if queue.format() != out.format { fail .FormatMismatch }
     let samples = queue.peek(limit)
     let frames = samples.len() / out.format.channels
@@ -90,7 +99,23 @@ priv fn commit(mut queue: baudio.device.Queue, offered: u64, written: i64) -> u6
     count
 }
 
-/// Release the handle, discarding pending playback.
+priv fn drain_result(code: i32) -> bool fails { Error } {
+    if code == -std.os.EAGAIN || code == -std.os.EINTR { return false }
+    if code < 0 { fail .Drain(code) }
+    true
+}
+
+/// Finish playback after the queue is empty. Retry on later ticks until true, then close.
+pub fn Output.drain(mut out: Output) -> bool needs { Pcm } fails { Error } {
+    if !std.os.linux() { fail .UnsupportedTarget }
+    if out.state is .Done { return true }
+    out.state = .Draining
+    if !drain_result(Pcm.drain(out.pcm))? { return false }
+    out.state = .Done
+    true
+}
+
+/// Release the handle. Call drain first to preserve the tail.
 pub fn Output.close(move out: Output) needs { Pcm } fails { Error } {
     let Output { pcm, .. } = move out
     if !std.os.linux() { fail .UnsupportedTarget }

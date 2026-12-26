@@ -54,9 +54,19 @@ test "ALSA null PCM accepts mono and stereo in bounded spans across wrap" {
                 assert out.pump(mut queue, std.u64.MAX)? == 2
                 assert out.pump(mut queue, std.u64.MAX)? == 2
                 assert queue.len() == 0
+                assert out.drain()?
+                assert out.drain()?
+                assert (try out.pump(mut queue, 1)) is .Err(.Draining)
             }
         } else {
             assert (try probe(.{ channels: 1 })) is .Err(.UnsupportedTarget)
         }
     }
+}
+
+test "a pending ALSA drain can be retried and terminal errors retain their code" {
+    assert !drain_result(-std.os.EAGAIN)?
+    assert !drain_result(-std.os.EINTR)?
+    assert drain_result(0)?
+    assert (try drain_result(-5)) is .Err(.Drain(-5))
 }

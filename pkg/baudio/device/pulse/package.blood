@@ -21,6 +21,13 @@ Package {
             "pa_stream_get_state"
             "pa_stream_writable_size"
             "pa_stream_write"
+            "pa_stream_drain"
+            "pa_operation_get_state"
+            "pa_operation_cancel"
+            "pa_operation_unref"
+            "baudio_pulse_drained"
+            "calloc"
+            "free"
             "pa_stream_disconnect"
             "pa_stream_unref"
         ]

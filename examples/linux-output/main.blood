@@ -8,15 +8,18 @@ pub fn main() needs { std.sys.Env, std.sys.Clock }
     fails { Error, std.Malformed, baudio.Error, baudio.device.Error, baudio.device.pulse.Error } {
     let .Some(path) = std.sys.Env.arg(0) else { fail .MissingSocket }
     if !path.starts_with("/") { fail .MissingSocket }
-    provide { baudio.device.pulse.Pulse, std.mem.Arena } {
-        let server = std.ffi.CStr.from_str("unix:$path")?
-        play(server, .{ channels: 1 })?
-        play(server, .{})?
+    provide { std.Unsafe } {
+        provide { baudio.device.pulse.Pulse, std.mem.Arena } {
+            let server = std.ffi.CStr.from_str("unix:$path")?
+            play(server, .{ channels: 1 }, false)?
+            play(server, .{}, false)?
+            play(server, .{}, true)?
+        }
     }
 }
 
-priv fn play(server: std.ffi.CStr, format: baudio.Format)
-    needs { std.sys.Clock, baudio.device.pulse.Pulse }
+priv fn play(server: std.ffi.CStr, format: baudio.Format, cancel: bool)
+    needs { std.sys.Clock, std.Unsafe, baudio.device.pulse.Pulse }
     fails { Error, baudio.Error, baudio.device.Error, baudio.device.pulse.Error } {
     let out = baudio.device.pulse.Output.open(format, .Some(server))?
     defer out.close()
@@ -24,9 +27,10 @@ priv fn play(server: std.ffi.CStr, format: baudio.Format)
     let silence = Vec.filled(1024 * format.channels, 0.0f32)
     let sent = 0u64
     let started = std.sys.Clock.now()
-    while sent < 8192 {
+    let total = if cancel { 257u64 } else { 8192u64 }
+    while sent < total {
         if std.sys.Clock.now() - started > 5000000000 { fail .Timeout }
-        let refill = std.num.min(queue.free(), 8192 - sent - queue.len())
+        let refill = std.num.min(queue.free(), total - sent - queue.len())
         let _ = queue.write(silence.view_of()[0..refill * format.channels])?
         let before = queue.len()
         let count = out.pump(mut queue, 257)?
@@ -34,4 +38,13 @@ priv fn play(server: std.ffi.CStr, format: baudio.Format)
         sent += count
         if count == 0 { std.time.sleep(std.time.millis(1)) }
     }
+    if cancel {
+        if out.drain()? { fail .WrongCount }
+        return
+    }
+    while !out.drain()? {
+        if std.sys.Clock.now() - started > 5000000000 { fail .Timeout }
+        std.time.sleep(std.time.millis(1))
+    }
+    if !out.drain()? || !((try out.pump(mut queue, 1)) is .Err(.Draining)) { fail .WrongCount }
 }

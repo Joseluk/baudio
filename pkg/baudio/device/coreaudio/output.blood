@@ -15,6 +15,7 @@ pub enum Error {
 }
 
 pub linear struct Output {
+    priv _pin: std.Pinned = .{}
     priv format: baudio.Format
     priv frames: u64
     priv thread: u64
