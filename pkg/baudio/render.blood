@@ -27,21 +27,20 @@ priv fn mix_frame(mut voice: Voice, samples: [f32], inputs: u64, a: u64, b: u64,
     let gain = next_gain(mut voice.fader)
 
     if channels == 2 {
-        let left = read_sample(samples, a, b, t) * gain
-        let right = if inputs == 1 { left } else { read_sample(samples, a + 1, b + 1, t) * gain }
-        let pair = stereo(voice.pan, left * channel_level(voice.space, 0), right * channel_level(voice.space, 1))
-        output[out] += pair.0 * voice.volume
-        output[out + 1] += pair.1 * voice.volume
+        let left = read_sample(samples, a, b, t)
+        let right = if inputs == 1 { left } else { read_sample(samples, a + 1, b + 1, t) }
+        add_stereo(mut output, out, voice.pan, left, right, gain,
+                   channel_level(voice.space, 0), channel_level(voice.space, 1), voice.volume)
     } else if channels == 1 && inputs > 1 {
         let sum = 0.0f64
         for c in 0..inputs { sum += read_sample(samples, a + c, b + c, t).to_f64() }
         let mono = (sum / inputs.to_f64()).to_f32()
-        output[out] += mono * gain * channel_level(voice.space, 0) * voice.volume
+        output[out] = accumulate(output[out], mono, gain, channel_level(voice.space, 0), voice.volume)
     } else {
         for c in 0..channels {
             let src = if inputs == 1 { 0 } else { c }
-            let sample = read_sample(samples, a + src, b + src, t) * gain
-            output[out + c] += sample * channel_level(voice.space, c) * voice.volume
+            let sample = read_sample(samples, a + src, b + src, t)
+            output[out + c] = accumulate(output[out + c], sample, gain, channel_level(voice.space, c), voice.volume)
         }
     }
 }
@@ -73,7 +72,8 @@ priv fn render_voice(mut voice: Voice, clip: Clip, format: Format, mut output: [
         return
     }
     if channels == 2 && voice.step == period && voice.fraction == 0 &&
-       voice.fader.frame == voice.fader.curve.frames && voice.space.frame == voice.space.frames {
+       voice.fader.frame == voice.fader.curve.frames && voice.space.frame == voice.space.frames &&
+       bounded_stereo(clip, voice) {
         aligned_stereo(mut voice, clip, mut output, base + skip * 2, frames - skip)
         return
     }

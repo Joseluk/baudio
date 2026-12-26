@@ -33,3 +33,49 @@ test "downmixing equal finite channels preserves the common sample" {
     let samples = block(mut mix, 1)?
     assert samples[0] == high
 }
+
+test "extreme bus gains never turn silence into NaN" {
+    let mix = Mixer.new(.{}, 1)?
+    let master = BusId.master()
+    let nested = mix.add_bus(master)?
+    for bus in [master, nested] {
+        mix.set_bus_volume(bus, std.f32.MAX)?
+        mix.fade_bus_to(bus, std.f32.MAX, 0)?
+    }
+    let pcm = block(mut mix, 2)?
+    assert pcm == [0.0, 0.0, 0.0, 0.0]
+}
+
+test "finite stereo transfers recover headroom after a large intermediate sum" {
+    let high = std.f32.MAX
+    let mix = Mixer.new(.{}, 2)?
+    let id = mix.add(Clip.new(.{}, [high, high])?)?
+    let _ = mix.play(id, .{ pan: 1.0, mode: .Pan, volume: 0.5 })?
+    assert block(mut mix, 1)? == [0.0, high]
+    let _ = mix.play(id, .{ pan: 1.0, mode: .Pan, volume: 0.5,
+                            fade: .{ start: 1.0, end: 0.0, frames: 2 } })?
+    assert block(mut mix, 1)? == [0.0, high]
+    let _ = mix.play(id, .{ volume: 0.5, fade: .{ end: 2.0 } })?
+    assert block(mut mix, 1)? == [high, high]
+}
+
+test "matrix cancellation and raw accumulation retain finite representable results" {
+    let high = std.f32.MAX
+    let matrix = ChannelMatrix.new(3, 1)?
+    for i in 0..3 { matrix.set_weight(i, 0, 1.0)? }
+    let dst: [f32; 1] = [0.0]
+    matrix.process(mut dst, [high, high, -high])?
+    assert dst[0] == high
+    mix_into(mut dst, [-high], 2.0)?
+    assert dst[0] == -high
+}
+
+test "a saturated mix stays finite when an ordinary voice joins it" {
+    let mix = Mixer.new(.{}, 2)?
+    let hot = add_mono(mut mix, [std.f32.MAX])?
+    let normal = add_mono(mut mix, [1.0])?
+    let _ = mix.play(hot, .{ volume: 2.0 })?
+    let _ = mix.play(normal, .{ volume: 1.5 })?
+    let result = block(mut mix, 1)?
+    assert result[0] == std.f32.MAX && result[1] == std.f32.MAX
+}

@@ -52,14 +52,17 @@ pub fn Format.frames(format: Format, samples: u64) -> u64 fails { Error } {
 pub struct Clip {
     priv format: Format
     priv samples: Vec<f32>
+    priv peak: f32
 }
 
 pub fn Clip.new(format: Format, move samples: Vec<f32>) -> Clip fails { Error } {
     if format.frames(samples.len())? == 0 { fail .EmptyClip }
+    let peak = 0.0f32
     for sample in samples {
         if !sample.is_finite() { fail .InvalidSample }
+        peak = peak.max(sample.abs())
     }
-    Clip { format, samples: move samples }
+    Clip { format, samples: move samples, peak }
 }
 
 pub fn Clip.format(clip: Clip) -> Format { clip.format }
@@ -68,14 +71,31 @@ pub fn Clip.frames(clip: Clip) -> u64 { clip.samples.len() / clip.format.channel
 
 pub fn Clip.samples(clip: Clip) -> [f32] { clip.samples.view_of() }
 
+/// Maximum absolute sample over all channels, measured during validation.
+pub fn Clip.peak(clip: Clip) -> f32 { clip.peak }
+
 /// Add to the destination with headroom, as in ma_mix_pcm_frames_f32.
 pub fn mix_into(mut output: [f32], input: [f32], volume: f32) fails { Error } {
     if output.len() != input.len() { fail .PartialFrame }
     check_gain(volume)?
     if volume == 0.0 { return }
     for i in 0..output.len() {
-        output[i] += input[i] * volume
+        if !input[i].is_finite() || !output[i].is_finite() { fail .InvalidSample }
     }
+    for i in 0..output.len() { output[i] = accumulate(output[i], input[i], 1.0, 1.0, volume) }
+}
+
+// Keep float headroom. Restrict only results outside the representable range of f32.
+priv fn finite_sample(value: f64) -> f32 {
+    let bound = std.f32.MAX.to_f64()
+    value.clamp(-bound, bound).to_f32()
+}
+
+@inline
+priv fn accumulate(base: f32, sample: f32, fade: f32, channel: f32, volume: f32) -> f32 {
+    let sum = base + sample * fade * channel * volume
+    if sum.is_finite() { return sum }
+    finite_sample(base.to_f64() + sample.to_f64() * fade.to_f64() * channel.to_f64() * volume.to_f64())
 }
 
 priv fn check_gain(gain: f32) fails { Error } {

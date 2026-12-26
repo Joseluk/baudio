@@ -102,6 +102,13 @@ pub fn ChannelMatrix.process(matrix: ChannelMatrix, mut output: [f32], input: [f
             for i in 0..matrix.inputs {
                 sum += input[f * matrix.inputs + i] * matrix.weights[j * matrix.inputs + i]
             }
+            if !sum.is_finite() {
+                let wide = 0.0f64
+                for i in 0..matrix.inputs {
+                    wide += input[f * matrix.inputs + i].to_f64() * matrix.weights[j * matrix.inputs + i].to_f64()
+                }
+                sum = finite_sample(wide)
+            }
             output[f * matrix.outputs + j] = sum
         }
     }

@@ -76,20 +76,24 @@ priv fn drain_buses(mut buses: Vec<Bus>, mut scratch: [f32], mut output: [f32],
         let from = (i - 1) * stride
         let to = if parent == 0 { base } else { (parent - 1) * stride }
         for frame in 0..frames {
-            let gain = next_gain(mut buses[i].fader) * buses[i].volume
+            let gain = next_gain(mut buses[i].fader)
+            let volume = buses[i].volume
             for c in 0..channels {
                 let j = frame * channels + c
-                let sample = scratch[from + j] * gain
+                let sample = scratch[from + j]
                 scratch[from + j] = 0.0
-                if parent == 0 { output[to + j] += sample }
-                else { scratch[to + j] += sample }
+                if parent == 0 { output[to + j] = accumulate(output[to + j], sample, gain, 1.0, volume) }
+                else { scratch[to + j] = accumulate(scratch[to + j], sample, gain, 1.0, volume) }
             }
         }
     }
     if buses[0].volume == 1.0 && buses[0].fader.frame == buses[0].fader.curve.frames &&
        buses[0].fader.curve.end == 1.0 { return }
     for frame in 0..frames {
-        let gain = next_gain(mut buses[0].fader) * buses[0].volume
-        for c in 0..channels { output[base + frame * channels + c] *= gain }
+        let gain = next_gain(mut buses[0].fader)
+        for c in 0..channels {
+            let j = base + frame * channels + c
+            output[j] = accumulate(0.0, output[j], gain, 1.0, buses[0].volume)
+        }
     }
 }

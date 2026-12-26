@@ -9,6 +9,7 @@ The [offline example](../examples/offline/main.blood) is a complete program with
    The pool has 1 to 65,536 slots. Exhaustion returns `VoiceLimit` and leaves existing voices playing.
 2. Build each `Clip` from a nonempty vector of finite, interleaved `f32` samples. Move it into
    `mixer.add` and keep the returned `ClipId`. Each voice reads the same immutable storage.
+   `clip.peak()` reports the maximum absolute sample measured during validation.
 3. Call `play` with that ID and `Options`. Keep the `VoiceId` to change it later. Call
    `render` with a mutable slice of whole frames. It overwrites **all** samples, including silence
    before delayed voices and after the last source finishes. An empty slice does nothing.
@@ -47,7 +48,10 @@ voices to virtualize. This preserves application-specific priorities and avoids 
   mono expansion and is inactive on outputs other than stereo.
 - Volumes and fade gains are nonnegative finite linear multipliers. Accumulation preserves headroom.
   For example, two full-scale coincident impulses can sum to 2. Keep reasonable levels and clip or
-  limit at the output boundary. `mix_into` adds equal-sized raw sample slices to existing output.
+  limit at the output boundary. `mix_into` adds equal-sized finite raw sample slices to existing output.
+  If a float operation overflows, the mixer recomputes that contribution with double precision
+  and bounds it to the representable float range. This preserves headroom above unity while
+  preventing an extreme intermediate level from turning a silent sample into a NaN.
 
 ## Channel conversion
 

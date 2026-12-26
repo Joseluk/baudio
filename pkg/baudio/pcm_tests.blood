@@ -20,6 +20,8 @@ test "clips validate before playback and expose their interleaved frames" {
     assert clip.frames() == 2
     assert clip.format() == Format {}
     assert clip.samples()[2] == -0.5
+    assert clip.peak() == 1.0
+    assert Clip.new(.{}, [0.125, -1.5])?.peak() == 1.5
 }
 
 test "mix_into adds with headroom and fails before writing on bad arguments" {
@@ -30,6 +32,8 @@ test "mix_into adds with headroom and fails before writing on bad arguments" {
     assert dst[0] == 1.25 && dst[1] == -0.25 && dst[2] == 0.25
     assert (try mix_into(mut dst, input.view_of()[1..3], 0.5)) is .Err(.PartialFrame)
     assert (try mix_into(mut dst, input.view_of(), -1.0)) is .Err(.InvalidGain)
+    let invalid: [f32; 3] = [1.0, std.f32.from_bits(0x7f800000), 2.0]
+    assert (try mix_into(mut dst, invalid, 1.0)) is .Err(.InvalidSample)
     mix_into(mut dst, input.view_of(), 0.0)?
     assert dst[0] == 1.25 && dst[1] == -0.25 && dst[2] == 0.25
 }

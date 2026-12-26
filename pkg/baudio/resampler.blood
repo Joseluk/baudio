@@ -99,8 +99,7 @@ priv fn biquad(coef: Coefficients, mut d: Delay, input: f64) -> f64 {
 @inline
 priv fn lowpass(first: Coefficients, second: Coefficients, mut history: History, input: f32) -> f32 {
     let stage = biquad(first, mut history.low, input.to_f64())
-    let bound = std.f32.MAX.to_f64()
-    biquad(second, mut history.high, stage).clamp(-bound, bound).to_f32()
+    finite_sample(biquad(second, mut history.high, stage))
 }
 
 /// Convert whole interleaved frames. Unwritten output stays untouched. Advance the input
