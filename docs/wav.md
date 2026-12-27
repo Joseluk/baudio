@@ -58,6 +58,12 @@ U8 silence encodes to 127 and decodes slightly below zero. Signed integer peaks 
 encoding scales, so integer round trips can lose precision. S32 decoding rounds to f32, where the
 largest positive integer becomes 1.0. Use F32 to preserve headroom or exact finite sample bits.
 
+S16 uses the same scalar contract for every sample. For an input of −1.25 the result is
+−32,767, whether it appears in the middle or at the end of a block. The optional
+`--native-reference` diagnostic can expose a one-unit difference in miniaudio's SSE2 path
+for aligned groups of eight. This choice keeps packed output independent of host alignment
+and block size.
+
 ## Accepted WAV files
 
 The reader checks the entire little-endian RIFF/WAVE chunk table before returning a view. It requires

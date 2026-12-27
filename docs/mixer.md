@@ -178,9 +178,15 @@ There are 53 samples per encoding, including positive and negative headroom. The
 use no dither. Packed words must match bit for bit, including float32.
 
 By default the reference uses miniaudio's portable scalar math (`MA_NO_SSE2`, `MA_NO_AVX2`,
-`MA_NO_NEON`). To check CPU-specific behavior, add `--native-reference`. On x86 the latter
-can exceed the same strict tolerance for spatial gains because `ma_rsqrtf` uses approximate
-`RSQRTSS` to normalize the listener basis. Blood uses a square root and division.
+`MA_NO_NEON`) and `MA_USE_REFERENCE_CONVERSION_APIS`. To diagnose CPU-specific behavior,
+add `--native-reference`. This intentionally keeps the same strict thresholds and can exit
+with differences on x86. Two effects are known.
+
+- `ma_rsqrtf` uses approximate `RSQRTSS` to normalize the listener basis. Blood uses a
+  square root and division.
+- The SSE2 S16 packer multiplies before saturating integer lanes. Negative headroom can
+  produce −32,768 on aligned groups of eight samples. The scalar tail and baudio clip before
+  scaling and produce −32,767. See [PCM conversion](wav.md#convert-raw-samples).
 
 The [comparator](../tools/compare.py) verifies the header's SHA-256 and parses the binary32 bits
 printed as unsigned integers. Wrong labels, counts, non-finite numbers, process failures or an

@@ -73,6 +73,9 @@ def build_reference(directory, header, clang, native, driver="mixer"):
     if not native:
         # ma_rsqrtf otherwise uses approximate RSQRTSS on x86, even for unit vectors.
         command.extend(["-DMA_NO_SSE2", "-DMA_NO_AVX2", "-DMA_NO_NEON"])
+        if driver == "mixer":
+            # Use miniaudio's explicitly named scalar PCM reference functions.
+            command.append("-DMA_USE_REFERENCE_CONVERSION_APIS")
     if os.name != "nt":
         command.append("-lm")
     env = dict(os.environ, TMP=str(directory), TEMP=str(directory), TMPDIR=str(directory))
@@ -139,7 +142,7 @@ def main():
     parser.add_argument("--header", type=Path, help="use a local copy of the pinned miniaudio.h")
     parser.add_argument("--clang", default="clang", help="path to Clang (default: clang on PATH)")
     parser.add_argument("--native-reference", action="store_true",
-                        help="allow miniaudio's CPU-specific approximations, keeping the strict tolerance")
+                        help="diagnose native math and PCM packing with the same strict limits (can fail on x86)")
     args = parser.parse_args()
     clang = shutil.which(args.clang)
     if not clang:
@@ -150,6 +153,8 @@ def main():
         exe = build_reference(Path(directory), args.header, Path(clang).resolve(), args.native_reference)
         reference = run(exe, "miniaudio")
     candidate = run(args.candidate.resolve(), "candidate")
+    mode = "CPU-specific" if args.native_reference else "portable scalar"
+    print(f"miniaudio {REVISION[:7]} ({mode}), {len(CASES)} cases")
     return compare(reference, candidate)
 
 

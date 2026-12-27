@@ -50,3 +50,15 @@ test "PCM errors leave caller storage unchanged" {
     assert (try Encoding.F32.decode_into(mut out, [0, 0, 0, 0, 0, 0, 128, 127])) is .Err(.InvalidSample)
     assert out[0] == 3.0 && out[1] == 4.0
 }
+
+test "s16 negative headroom uses the same symmetric scale at every block boundary" {
+    let src = Vec.filled(19, -1.25f32)
+    let packed = Vec.filled(38, 0u8)
+    for split in 0u64..20 {
+        let dst = packed.view_of_mut()
+        std.slice.fill(mut dst, 0)
+        Encoding.S16.encode_into(mut dst[..2 * split], src.view_of()[..split])?
+        Encoding.S16.encode_into(mut dst[2 * split..], src.view_of()[split..])?
+        for i in 0..19 { assert std.bytes.load_i16_le(dst, i * 2) == -32767 }
+    }
+}
