@@ -96,8 +96,8 @@ jobs:
           python tools/test_bridge.py target/baudio.dll
 
   macos:
-    name: test on macOS and link Core Audio
-    runs-on: macos-15
+    name: test on macOS and iPhone simulator
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       BLOOD_SHA256: f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355
@@ -113,3 +113,5 @@ jobs:
           blood build coreaudio_probe.main --release -o target/coreaudio-probe
       - name: Cross-compile the ARM64 host bridge for iOS
         run: blood build baudio.bridge --target ios-arm64 --release --emit staticlib --emit-header target/baudio-ios.h -o target/libbaudio.a
+      - name: Run the offline consumer on the iPhone simulator
+        run: python3 tools/check_ios.py

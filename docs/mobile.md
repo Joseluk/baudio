@@ -26,6 +26,12 @@ workflow includes [Android and iOS link steps](https://github.com/Joseluk/baudio
 A successful cross-build cannot establish callback
 timing, session interruption behavior or speaker routing on a device.
 
+On an Apple silicon Mac with an iPhone simulator installed, run `python3 tools/check_ios.py`.
+The script builds the simulator archive and links a [small ABI test](../tools/host/impulses.c)
+against its generated header. It checks the exact samples of a two-voice mix across a block
+boundary. It boots one available simulator if needed and shuts down only a device it booted.
+It does not open an audio endpoint. The test consumer is separate from the Blood library.
+
 ## Callback contract
 
 1. Configure the platform output for interleaved Float32. Use the actual sample rate and
