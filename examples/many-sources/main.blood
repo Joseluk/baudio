@@ -1,0 +1,114 @@
+/// A host policy for a field of independent emitters. All sound comes from four impulses.
+namespace many_sources
+
+priv const COUNT: u64 = 512
+priv const BUDGET: u64 = 32
+priv const PERIOD: u64 = 4093
+priv const BLOCK: u64 = 512
+priv const TRANSITION: u32 = 64
+
+@derive(Copy)
+priv struct Source {
+    priv id: baudio.VoiceId
+    priv position: baudio.Vec3
+    priv audible: bool = false
+}
+
+@derive(Copy)
+priv struct Candidate {
+    priv index: u64 = 0
+    priv score: f32 = std.f32.MAX
+}
+
+priv struct Scene {
+    priv mixer: baudio.Mixer
+    priv sources: Vec<Source>
+    priv nearest: Vec<Candidate>
+    priv chosen: Vec<bool>
+    priv promotions: u64 = 0
+}
+
+priv fn prepare() -> Scene fails { baudio.Error } {
+    let mixer = baudio.Mixer.new(.{}, COUNT)?
+    let pcm = Vec.filled(PERIOD, 0.0f32)
+    pcm[0] = 1.0
+    pcm[47] = -0.5
+    pcm[853] = 0.25
+    pcm[2441] = -0.125
+    let clip = mixer.add(baudio.Clip.new(.{ channels: 1 }, move pcm)?)?
+    let sources = Vec.with_capacity<Source>(COUNT)
+    for i in 0..COUNT {
+        let position = baudio.Vec3 {
+            x: (i % 32).to_f32() * 0.75 - 11.625,
+            z: (i / 32).to_f32() - 7.5
+        }
+        let id = mixer.play(clip, looping: true, virtualized: true, volume: 0.125)?
+        mixer.seek(id, (i * 97) % PERIOD)?
+        mixer.place(id, .{ position, doppler_factor: 0.0 }, 0)?
+        sources.push(Source { id, position })
+    }
+    Scene { mixer: move mixer, sources: move sources,
+            nearest: Vec.filled(BUDGET, Candidate {}), chosen: Vec.filled(COUNT, false) }
+}
+
+// Keep a sorted shortlist. A small preference for current voices prevents repeated switches
+// near the boundary. An application can include importance or occlusion in this score.
+priv fn select_nearest(mut scene: Scene, x: f32) {
+    for slot in mut scene.nearest { slot = Candidate {} }
+    for i in 0..COUNT {
+        scene.chosen[i] = false
+        let p = scene.sources[i].position
+        let dx = p.x - x
+        let distance2 = dx * dx + p.z * p.z
+        let score = if scene.sources[i].audible { distance2 * 0.9 } else { distance2 }
+        if score >= scene.nearest[BUDGET - 1].score { continue }
+        let j = BUDGET - 1
+        while j > 0 && score < scene.nearest[j - 1].score {
+            scene.nearest[j] = scene.nearest[j - 1]
+            j -= 1
+        }
+        scene.nearest[j] = Candidate { index: i, score }
+    }
+    for choice in scene.nearest { scene.chosen[choice.index] = true }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn render(mut scene: Scene, x: f32, mut block: [f32]) fails { baudio.Error } {
+    scene.mixer.set_listener(.{ position: .{ x } }, TRANSITION)?
+    select_nearest(mut scene, x)
+    for i in 0..COUNT {
+        let voice = scene.sources[i]
+        if scene.chosen[i] == voice.audible { continue }
+        if scene.chosen[i] {
+            scene.mixer.fade_to(voice.id, 0.0, 0)?
+            scene.mixer.set_virtual(voice.id, false)?
+            scene.mixer.fade_to(voice.id, 1.0, TRANSITION)?
+            scene.promotions += 1
+        } else {
+            scene.mixer.fade_to(voice.id, 0.0, TRANSITION)?
+        }
+    }
+
+    // Only the transition overlaps the incoming and outgoing sets.
+    let split = TRANSITION.to_u64() * 2
+    scene.mixer.render(mut block[..split])?
+    for i in 0..COUNT {
+        if scene.sources[i].audible && !scene.chosen[i] {
+            scene.mixer.set_virtual(scene.sources[i].id, true)?
+        }
+        scene.sources[i].audible = scene.chosen[i]
+    }
+    scene.mixer.render(mut block[split..])?
+}
+
+pub fn main() needs { std.sys.Stdio } fails { baudio.Error, std.sys.IoError } {
+    let scene = prepare()?
+    let samples = Vec.filled(BLOCK * 2, 0.0f32)
+    let block = samples.view_of_mut()
+    let peak = 0.0f32
+    for tick in 0..64 {
+        render(mut scene, tick.to_f32() * 0.25 - 8.0, mut block)?
+        for sample in block { peak = peak.max(sample.abs()) }
+    }
+    std.sys.Stdio.write_out("${scene.mixer.active_count()} active voices, $BUDGET after each transition, ${scene.promotions} promotions, peak $peak.\n")?
+}

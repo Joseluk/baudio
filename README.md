@@ -87,6 +87,7 @@ Experimental. The public API can change.
 - Multiple voices share PCM clips. Each has a cursor, gain, stereo pan, pitch, delay, loop and linear fade.
 - [Streaming voices](docs/streams.md) use bounded input buffers and preserve fractional playback
   across refills. [Virtual voices](docs/mixer.md#large-voice-pools) keep time without mixing.
+  Run `blood run --release many_sources.main` for a moving listener and 512 emitters.
 - Nested buses control groups and the master. Blocks can have any whole number of frames.
 - [Channel matrices](docs/mixer.md#channel-conversion) route, reorder and downmix PCM,
   with standard mono through 7.1 layouts and custom signed weights.

@@ -36,6 +36,14 @@ end-of-clip behavior continue without reading or mixing PCM. Restore it with
 `mixer.set_virtual(id, false)` to resume at the correct fractional frame. The host chooses which
 voices to virtualize. This preserves application-specific priorities and avoids hidden voice stealing.
 
+Run `blood run --release many_sources.main` to try the [many-source example](../examples/many-sources).
+It shares one impulse clip across 512 emitters. For each listener position it ranks squared
+distances, giving a small preference to voices already audible. The nearest 32 play at steady
+state. The incoming and outgoing sets overlap for 64 frames, so as many as 64 voices can
+contribute during a transition. The host can replace this policy without changing the mixer.
+The example checks allocation and copy budgets around selection and rendering. Its test verifies
+the cursor of every voice after each block, including the 480 virtual ones.
+
 ## Frames and channels
 
 - One frame has one sample per channel. A buffer of 512 samples at 48 kHz stereo lasts 256 frames.

@@ -1,0 +1,25 @@
+namespace many_sources
+
+test "a moving selection preserves the exact timeline of all 512 voices" {
+    let scene = prepare()?
+    let samples = Vec.filled(2 * BLOCK, 0.0f32)
+    let block = samples.view_of_mut()
+    let peak = 0.0f32
+    for tick in 0u64..16 {
+        render(mut scene, tick.to_f32() - 8.0, mut block)?
+        let audible = 0u64
+        for i in 0..COUNT {
+            let id = scene.sources[i].id
+            let active = !scene.mixer.is_virtual(id)?
+            assert scene.chosen[i] == active
+            if active { audible += 1 }
+            assert scene.mixer.position(id)? == (i * 97 + (tick + 1) * BLOCK) % PERIOD
+        }
+        assert audible == BUDGET && scene.mixer.active_count() == COUNT
+        for sample in block {
+            assert sample.is_finite()
+            peak = peak.max(sample.abs())
+        }
+    }
+    assert peak > 0.0 && scene.promotions > BUDGET
+}

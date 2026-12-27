@@ -1,0 +1,7 @@
+Package {
+    name: "many-sources"
+    src: "."
+    entry: "many_sources.main"
+    deps: [Dep { name: "baudio" }]
+    caps: [.Stdio]
+}
